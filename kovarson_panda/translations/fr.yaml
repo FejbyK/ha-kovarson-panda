@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Port série (USB–RS485)
+    description: Chemin du convertisseur série, ex. /dev/ttyUSB0 ou /dev/serial/by-id/...
+  baud_rate:
+    name: Débit en bauds
+    description: Vitesse du bus RS485 (57600 pour Kovarson Panda).
+  mqtt_host:
+    name: Hôte du broker MQTT
+    description: Nom d'hôte ou adresse IP du broker MQTT (laisser core-mosquitto pour le module complémentaire Mosquitto).
+  mqtt_port:
+    name: Port MQTT
+    description: Port du broker MQTT (le port 8883 active automatiquement le chiffrement TLS).
+  mqtt_user:
+    name: Utilisateur MQTT
+    description: Nom d'utilisateur pour s'authentifier auprès du broker MQTT (facultatif).
+  mqtt_pass:
+    name: Mot de passe MQTT
+    description: Mot de passe pour s'authentifier auprès du broker MQTT (facultatif).
+  mqtt_tls:
+    name: Chiffrement MQTT TLS
+    description: Active le chiffrement TLS pour la connexion au broker MQTT (activé automatiquement sur le port 8883).
+  mqtt_tls_insecure:
+    name: MQTT TLS – ignorer la vérification du certificat (déconseillé)
+    description: Désactive la vérification du certificat TLS et du nom d'hôte (uniquement pour les tests avec certificat auto-signé sans CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – chemin du certificat CA
+    description: Chemin absolu facultatif vers un certificat CA personnalisé (ex. /ssl/ca.crt). Vide = certificats système.
+  base_topic:
+    name: Topic MQTT de base
+    description: Topic racine utilisé pour publier les états et recevoir les commandes.
+  auto_refresh_minutes:
+    name: Intervalle de lecture automatique des températures (min)
+    description: Intervalle en minutes pour la lecture automatique des températures auxiliaires (0 = désactivé).
+  allow_raw_buttons:
+    name: Exposer les boutons physiques du panneau de la chaudière
+    description: Expose dans Home Assistant les 6 boutons physiques du panneau (dont ENTER, flèches et marche/arrêt). Laisser désactivé si inutile.
+  language:
+    name: Langue des entités
+    description: "auto = détecter depuis Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr ; autres -> en) ou choix manuel."
+  debug:
+    name: Mode débogage (debug)
+    description: Active la journalisation détaillée du parcours des pages du menu dans le journal du module.

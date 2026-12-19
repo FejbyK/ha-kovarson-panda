@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Sériový port (USB–RS485)
+    description: Cesta k sériovému portu prevodníka, napr. /dev/ttyUSB0 alebo /dev/serial/by-id/...
+  baud_rate:
+    name: Prenosová rýchlosť (baud)
+    description: Rýchlosť komunikácie po zbernici RS485 (pre Kovarson Panda 57600).
+  mqtt_host:
+    name: MQTT broker (hostiteľ)
+    description: Adresa MQTT brokera (pre vstavaný doplnok Mosquitto ponechajte core-mosquitto).
+  mqtt_port:
+    name: MQTT port
+    description: Port MQTT brokera (pri porte 8883 sa automaticky aktivuje TLS šifrovanie).
+  mqtt_user:
+    name: MQTT používateľ
+    description: Používateľské meno na prihlásenie k MQTT brokeru (voliteľné).
+  mqtt_pass:
+    name: MQTT heslo
+    description: Heslo na prihlásenie k MQTT brokeru (voliteľné).
+  mqtt_tls:
+    name: MQTT TLS šifrovanie
+    description: Zapne TLS šifrovanie spojenia s MQTT brokerom (pri porte 8883 sa zapína automaticky).
+  mqtt_tls_insecure:
+    name: MQTT TLS – preskočiť overenie certifikátu (neodporúča sa)
+    description: Vypne overovanie TLS certifikátu a hostname (použite len na testovanie so self-signed certifikátom bez vlastnej CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – cesta k CA certifikátu
+    description: Voliteľná absolútna cesta k vlastnému CA certifikátu (napr. /ssl/ca.crt). Prázdne = systémové certifikáty.
+  base_topic:
+    name: Základný MQTT topic
+    description: Koreňový topic na publikovanie stavov a príjem príkazov.
+  auto_refresh_minutes:
+    name: Interval automatického načítania teplôt (min)
+    description: Interval načítania doplnkových teplôt v minútach (0 = vypnuté).
+  allow_raw_buttons:
+    name: Povoliť priame tlačidlá panelu kotla
+    description: Sprístupní v Home Assistante všetkých 6 fyzických tlačidiel panelu (vrátane ENTER, šípok a vypínača). Pre bežnú prevádzku nechajte vypnuté.
+  language:
+    name: Jazyk entít
+    description: "auto = automaticky podľa jazyka Home Assistantu (cs, sk, en, pl, de, hu, ru, uk, it, fr; ostatné -> en), alebo manuálna voľba."
+  debug:
+    name: Ladiaci režim (debug)
+    description: Zapne podrobný výpis prechádzania stránok menu do logu doplnku.

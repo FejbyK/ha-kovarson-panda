@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Последовательный порт (USB–RS485)
+    description: Путь к последовательному адаптеру, например /dev/ttyUSB0 или /dev/serial/by-id/...
+  baud_rate:
+    name: Скорость обмена (baud)
+    description: Скорость шины RS485 (57600 для Kovarson Panda).
+  mqtt_host:
+    name: Хост MQTT-брокера
+    description: Имя хоста или IP-адрес MQTT-брокера (для встроенного Mosquitto оставьте core-mosquitto).
+  mqtt_port:
+    name: Порт MQTT
+    description: Порт MQTT-брокера (порт 8883 автоматически включает шифрование TLS).
+  mqtt_user:
+    name: Пользователь MQTT
+    description: Имя пользователя для подключения к MQTT-брокеру (необязательно).
+  mqtt_pass:
+    name: Пароль MQTT
+    description: Пароль для подключения к MQTT-брокеру (необязательно).
+  mqtt_tls:
+    name: Шифрование MQTT TLS
+    description: Включает TLS-шифрование для подключения к MQTT-брокеру (на порту 8883 включается автоматически).
+  mqtt_tls_insecure:
+    name: MQTT TLS – пропустить проверку сертификата (не рекомендуется)
+    description: Отключает проверку TLS-сертификата и имени хоста (только для тестов с самоподписанным сертификатом без собственного CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – путь к CA-сертификату
+    description: Необязательный абсолютный путь к файлу собственного CA-сертификата (напр. /ssl/ca.crt). Пусто = системные сертификаты.
+  base_topic:
+    name: Базовый MQTT-топик
+    description: Корневой топик для публикации состояний и приёма команд.
+  auto_refresh_minutes:
+    name: Интервал автообновления температур (мин)
+    description: Интервал в минутах для автоматического чтения дополнительных температур (0 = выкл.).
+  allow_raw_buttons:
+    name: Разрешить прямые кнопки панели котла
+    description: Открывает в Home Assistant все 6 физических кнопок панели (включая ENTER, стрелки и питание). Рекомендуется оставить выключенным.
+  language:
+    name: Язык сущностей
+    description: "auto = определить из языка Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; остальные -> en) или выбрать вручную."
+  debug:
+    name: Режим отладки (debug)
+    description: Включает подробный вывод обхода страниц меню в журнал дополнения.
