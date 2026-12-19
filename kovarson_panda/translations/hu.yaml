@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Soros port (USB–RS485)
+    description: Az átalakító soros eszközének elérési útja, pl. /dev/ttyUSB0 vagy /dev/serial/by-id/...
+  baud_rate:
+    name: Átviteli sebesség (baud)
+    description: Az RS485 busz adatátviteli sebessége (Kovarson Panda esetén 57600).
+  mqtt_host:
+    name: MQTT bróker címe
+    description: Az MQTT bróker hosztneve vagy IP-címe (a beépített Mosquitto kiegészítőhöz hagyd core-mosquitto értéken).
+  mqtt_port:
+    name: MQTT port
+    description: Az MQTT bróker portja (a 8883-as port automatikusan bekapcsolja a TLS titkosítást).
+  mqtt_user:
+    name: MQTT felhasználónév
+    description: Felhasználónév az MQTT brókerhez való csatlakozáshoz (opcionális).
+  mqtt_pass:
+    name: MQTT jelszó
+    description: Jelszó az MQTT brókerhez való csatlakozáshoz (opcionális).
+  mqtt_tls:
+    name: MQTT TLS titkosítás
+    description: Bekapcsolja a TLS titkosítást az MQTT bróker felé (a 8883-as porton automatikusan aktív).
+  mqtt_tls_insecure:
+    name: MQTT TLS – tanúsítvány ellenőrzésének kihagyása (nem ajánlott)
+    description: Kikapcsolja a TLS tanúsítvány és hosztnév ellenőrzését (csak teszteléshez, saját CA nélküli self-signed tanúsítványhoz).
+  mqtt_ca_cert:
+    name: MQTT TLS – CA tanúsítvány elérési útja
+    description: Opcionális abszolút elérési út egyéni CA tanúsítványhoz (pl. /ssl/ca.crt). Üres = rendszertanúsítványok.
+  base_topic:
+    name: Alap MQTT topic
+    description: Gyökér MQTT topic az állapotok közzétételéhez és a parancsok fogadásához.
+  auto_refresh_minutes:
+    name: Automatikus hőmérséklet-lekérdezés időköze (perc)
+    description: A kiegészítő hőmérsékletek automatikus kiolvasásának időköze percben (0 = kikapcsolva).
+  allow_raw_buttons:
+    name: Kazán kezelőpanel közvetlen gombjainak engedélyezése
+    description: Elérhetővé teszi mind a 6 fizikai kezelőpanel-gombot (ENTER, nyilak, ki/bekapcsoló) a Home Assistantban. Normál használathoz hagyd kikapcsolva.
+  language:
+    name: Entitások nyelve
+    description: "auto = Home Assistant nyelvének automatikus érzékelése (cs, sk, en, pl, de, hu, ru, uk, it, fr; egyéb -> en) vagy kézi választás."
+  debug:
+    name: Hibakeresési mód (debug)
+    description: Részletes naplózás bekapcsolása a menüoldalak bejárásáról a kiegészítő naplójában.

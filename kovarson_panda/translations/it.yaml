@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Porta seriale (USB–RS485)
+    description: Percorso del convertitore seriale, es. /dev/ttyUSB0 o /dev/serial/by-id/...
+  baud_rate:
+    name: Velocità di trasmissione (baud)
+    description: Baud rate del bus RS485 (57600 per Kovarson Panda).
+  mqtt_host:
+    name: Host broker MQTT
+    description: Hostname o indirizzo IP del broker MQTT (lascia core-mosquitto per l'add-on Mosquitto integrato).
+  mqtt_port:
+    name: Porta MQTT
+    description: Porta del broker MQTT (la porta 8883 attiva automaticamente la crittografia TLS).
+  mqtt_user:
+    name: Utente MQTT
+    description: Nome utente per l'autenticazione al broker MQTT (opzionale).
+  mqtt_pass:
+    name: Password MQTT
+    description: Password per l'autenticazione al broker MQTT (opzionale).
+  mqtt_tls:
+    name: Crittografia MQTT TLS
+    description: Abilita la crittografia TLS per la connessione al broker MQTT (attiva automaticamente sulla porta 8883).
+  mqtt_tls_insecure:
+    name: MQTT TLS – salta verifica certificato (sconsigliato)
+    description: Disattiva la verifica del certificato TLS e dell'hostname (solo per test con certificati autofirmati senza CA personalizzata).
+  mqtt_ca_cert:
+    name: MQTT TLS – percorso certificato CA
+    description: Percorso assoluto opzionale a un file di certificato CA personalizzato (es. /ssl/ca.crt). Vuoto = certificati di sistema.
+  base_topic:
+    name: Topic MQTT base
+    description: Topic radice usato per pubblicare gli stati e ricevere i comandi.
+  auto_refresh_minutes:
+    name: Intervallo aggiornamento automatico temperature (min)
+    description: Intervallo in minuti per la lettura automatica delle temperature ausiliarie (0 = disattivato).
+  allow_raw_buttons:
+    name: Esponi pulsanti fisici del pannello caldaia
+    description: Rende disponibili in Home Assistant tutti i 6 pulsanti fisici del pannello (inclusi ENTER, frecce e accensione). Lascia disattivato se non necessario.
+  language:
+    name: Lingua delle entità
+    description: "auto = rileva dalla lingua di Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; altre -> en) oppure selezione manuale."
+  debug:
+    name: Modalità debug
+    description: Abilita la registrazione dettagliata della navigazione del menu nel log dell'add-on.

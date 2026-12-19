@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Port szeregowy (USB–RS485)
+    description: Ścieżka do konwertera szeregowego, np. /dev/ttyUSB0 lub /dev/serial/by-id/...
+  baud_rate:
+    name: Prędkość transmisji (baud)
+    description: Prędkość transmisji magistrali RS485 (57600 dla Kovarson Panda).
+  mqtt_host:
+    name: Host brokera MQTT
+    description: Adres lub nazwa hosta brokera MQTT (dla wbudowanego dodatku Mosquitto pozostaw core-mosquitto).
+  mqtt_port:
+    name: Port MQTT
+    description: Port brokera MQTT (port 8883 automatycznie włącza szyfrowanie TLS).
+  mqtt_user:
+    name: Użytkownik MQTT
+    description: Nazwa użytkownika do logowania w brokerze MQTT (opcjonalnie).
+  mqtt_pass:
+    name: Hasło MQTT
+    description: Hasło do logowania w brokerze MQTT (opcjonalnie).
+  mqtt_tls:
+    name: Szyfrowanie MQTT TLS
+    description: Włącza szyfrowanie TLS połączenia z brokerem MQTT (automatycznie aktywne na porcie 8883).
+  mqtt_tls_insecure:
+    name: MQTT TLS – pomiń weryfikację certyfikatu (niezalecane)
+    description: Wyłącza weryfikację certyfikatu TLS i nazwy hosta (tylko do testów z certyfikatem self-signed bez własnego CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – ścieżka do certyfikatu CA
+    description: Opcjonalna bezwzględna ścieżka do własnego pliku certyfikatu CA (np. /ssl/ca.crt). Puste = certyfikaty systemowe.
+  base_topic:
+    name: Bazowy temat MQTT
+    description: Główny temat MQTT do publikowania stanów i odbierania poleceń.
+  auto_refresh_minutes:
+    name: Interwał automatycznego odczytu temperatur (min)
+    description: Interwał w minutach dla automatycznego odczytu dodatkowych temperatur (0 = wyłączony).
+  allow_raw_buttons:
+    name: Udostępnij bezpośrednie przyciski panelu kotła
+    description: Udostępnia w Home Assistant wszystkie 6 fizycznych przycisków panelu (w tym ENTER, strzałki i włącznik). Zaleca się pozostawić wyłączone.
+  language:
+    name: Język encji
+    description: "auto = wykryj z języka Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; pozostałe -> en) lub wybierz ręcznie."
+  debug:
+    name: Tryb debugowania (debug)
+    description: Włącza szczegółowe logowanie przechodzenia po stronach menu w logach dodatku.

@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Послідовний порт (USB–RS485)
+    description: Шлях до послідовного адаптера, напр. /dev/ttyUSB0 або /dev/serial/by-id/...
+  baud_rate:
+    name: Швидкість обміну (baud)
+    description: Швидкість шини RS485 (57600 для Kovarson Panda).
+  mqtt_host:
+    name: Хост MQTT-брокера
+    description: Ім'я хоста або IP-адреса MQTT-брокера (для вбудованого Mosquitto залиште core-mosquitto).
+  mqtt_port:
+    name: Порт MQTT
+    description: Порт MQTT-брокера (порт 8883 автоматично вмикає шифрування TLS).
+  mqtt_user:
+    name: Користувач MQTT
+    description: Ім'я користувача для підключення до MQTT-брокера (необов'язково).
+  mqtt_pass:
+    name: Пароль MQTT
+    description: Пароль для підключення до MQTT-брокера (необов'язково).
+  mqtt_tls:
+    name: Шифрування MQTT TLS
+    description: Вмикає TLS-шифрування для підключення до MQTT-брокера (на порту 8883 вмикається автоматично).
+  mqtt_tls_insecure:
+    name: MQTT TLS – пропустити перевірку сертифіката (не рекомендовано)
+    description: Вимикає перевірку TLS-сертифіката та імені хоста (лише для тестів із самопідписаним сертифікатом без власного CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – шлях до CA-сертифіката
+    description: Необов'язковий абсолютний шлях до файлу власного CA-сертифіката (напр. /ssl/ca.crt). Порожньо = системні сертифікати.
+  base_topic:
+    name: Базовий MQTT-топік
+    description: Кореневий топік для публікації станів та отримання команд.
+  auto_refresh_minutes:
+    name: Інтервал автооновлення температур (хв)
+    description: Інтервал у хвилинах для автоматичного зчитування додаткових температур (0 = вимкнено).
+  allow_raw_buttons:
+    name: Дозволити прямі кнопки панелі котла
+    description: Відкриває в Home Assistant усі 6 фізичних кнопок панелі (включно з ENTER, стрілками та живленням). Рекомендовано залишити вимкненим.
+  language:
+    name: Мова сутностей
+    description: "auto = визначити з мови Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; інші -> en) або обрати вручну."
+  debug:
+    name: Режим налагодження (debug)
+    description: Вмикає детальне логування переходу по сторінках меню у журналі додатка.

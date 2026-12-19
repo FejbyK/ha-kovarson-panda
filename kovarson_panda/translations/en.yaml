@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Serial port (USB–RS485)
+    description: Path to the serial converter device, e.g. /dev/ttyUSB0 or /dev/serial/by-id/...
+  baud_rate:
+    name: Baud rate
+    description: RS485 bus baud rate (57600 for Kovarson Panda).
+  mqtt_host:
+    name: MQTT broker host
+    description: Hostname or IP address of the MQTT broker (keep core-mosquitto for the built-in Mosquitto add-on).
+  mqtt_port:
+    name: MQTT port
+    description: MQTT broker port (port 8883 automatically enables TLS encryption).
+  mqtt_user:
+    name: MQTT username
+    description: Username for authenticating with the MQTT broker (optional).
+  mqtt_pass:
+    name: MQTT password
+    description: Password for authenticating with the MQTT broker (optional).
+  mqtt_tls:
+    name: MQTT TLS encryption
+    description: Enable TLS encryption for the MQTT broker connection (automatically enabled on port 8883).
+  mqtt_tls_insecure:
+    name: MQTT TLS – skip certificate verification (not recommended)
+    description: Disable TLS certificate and hostname verification (only for testing with self-signed certificates without a custom CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – CA certificate path
+    description: Optional absolute path to a custom CA certificate file (e.g. /ssl/ca.crt). Leave empty to use system CAs.
+  base_topic:
+    name: Base MQTT topic
+    description: Root MQTT topic used for publishing states and receiving commands.
+  auto_refresh_minutes:
+    name: Auto-refresh temperatures interval (min)
+    description: Interval in minutes for automatically reading auxiliary temperatures (0 = disabled).
+  allow_raw_buttons:
+    name: Expose raw boiler panel buttons
+    description: Exposes all 6 physical panel buttons (including ENTER, arrows, and power toggle) in Home Assistant. Keep disabled unless needed.
+  language:
+    name: Entity language
+    description: "auto = detect from Home Assistant language (cs, sk, en, pl, de, hu, ru, uk, it, fr; others -> en), or select manually."
+  debug:
+    name: Debug mode
+    description: Enable verbose menu page traversal logging in the add-on log.

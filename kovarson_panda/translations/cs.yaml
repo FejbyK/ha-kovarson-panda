@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Sériový port (USB–RS485)
+    description: Cesta k sériovému portu převodníku, např. /dev/ttyUSB0 nebo /dev/serial/by-id/...
+  baud_rate:
+    name: Přenosová rychlost (baud)
+    description: Rychlost komunikace po sběrnici RS485 (pro Kovarson Panda 57600).
+  mqtt_host:
+    name: MQTT broker (hostitel)
+    description: Adresa MQTT brokeru (pro vestavěný Mosquitto doplněk ponechte core-mosquitto).
+  mqtt_port:
+    name: MQTT port
+    description: Port MQTT brokeru (při portu 8883 se automaticky aktivuje TLS šifrování).
+  mqtt_user:
+    name: MQTT uživatel
+    description: Uživatelské jméno pro přihlášení k MQTT brokeru (volitelné).
+  mqtt_pass:
+    name: MQTT heslo
+    description: Heslo pro přihlášení k MQTT brokeru (volitelné).
+  mqtt_tls:
+    name: MQTT TLS šifrování
+    description: Zapne TLS šifrování spojení s MQTT brokerem (při portu 8883 se zapíná automaticky).
+  mqtt_tls_insecure:
+    name: MQTT TLS – přeskočit ověření certifikátu (nedoporučeno)
+    description: Vypne ověřování TLS certifikátu a hostname (použijte jen pro testování se self-signed certifikátem bez vlastní CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – cesta k CA certifikátu
+    description: Volitelná absolutní cesta k vlastnímu CA certifikátu (např. /ssl/ca.crt). Prázdné = systémové certifikáty.
+  base_topic:
+    name: Základní MQTT topic
+    description: Kořenový topic pro publikování stavů a příjem příkazů.
+  auto_refresh_minutes:
+    name: Interval automatického načítání teplot (min)
+    description: Interval načítání doplňkových teplot v minutách (0 = vypnuto).
+  allow_raw_buttons:
+    name: Povolit přímá tlačítka panelu kotle
+    description: Zpřístupní v Home Assistantu všech 6 fyzických tlačítek panelu (včetně ENTER, šipek a vypínače). Pro běžný provoz nechte vypnuto.
+  language:
+    name: Jazyk entit
+    description: "auto = automaticky podle jazyka Home Assistantu (cs, sk, en, pl, de, hu, ru, uk, it, fr; ostatní -> en), nebo ruční volba."
+  debug:
+    name: Ladicí režim (debug)
+    description: Zapne podrobný výpis procházení stránek menu do logu doplňku.

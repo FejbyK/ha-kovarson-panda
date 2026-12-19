@@ -1,0 +1,43 @@
+configuration:
+  serial_port:
+    name: Serieller Port (USB–RS485)
+    description: Pfad zum seriellen Konverter, z. B. /dev/ttyUSB0 oder /dev/serial/by-id/...
+  baud_rate:
+    name: Baudrate
+    description: Übertragungsrate des RS485-Busses (57600 für Kovarson Panda).
+  mqtt_host:
+    name: MQTT-Broker-Host
+    description: Hostname oder IP-Adresse des MQTT-Brokers (für das integrierte Mosquitto-Add-on core-mosquitto belassen).
+  mqtt_port:
+    name: MQTT-Port
+    description: Port des MQTT-Brokers (Port 8883 aktiviert automatisch TLS-Verschlüsselung).
+  mqtt_user:
+    name: MQTT-Benutzername
+    description: Benutzername für die Anmeldung am MQTT-Broker (optional).
+  mqtt_pass:
+    name: MQTT-Passwort
+    description: Passwort für die Anmeldung am MQTT-Broker (optional).
+  mqtt_tls:
+    name: MQTT-TLS-Verschlüsselung
+    description: Aktiviert TLS-Verschlüsselung für die Verbindung zum MQTT-Broker (auf Port 8883 automatisch aktiv).
+  mqtt_tls_insecure:
+    name: MQTT TLS – Zertifikatsprüfung überspringen (nicht empfohlen)
+    description: Deaktiviert die TLS-Zertifikats- und Hostname-Prüfung (nur zum Testen mit selbstsignierten Zertifikaten ohne eigene CA).
+  mqtt_ca_cert:
+    name: MQTT TLS – Pfad zum CA-Zertifikat
+    description: Optionaler absoluter Pfad zu einer eigenen CA-Zertifikatsdatei (z. B. /ssl/ca.crt). Leer = System-Zertifikate.
+  base_topic:
+    name: Basis-MQTT-Topic
+    description: Stamm-Topic zum Veröffentlichen von Zuständen und Empfangen von Befehlen.
+  auto_refresh_minutes:
+    name: Intervall für automatischen Temperaturabruf (Min.)
+    description: Intervall in Minuten zum automatischen Auslesen weiterer Temperaturen (0 = deaktiviert).
+  allow_raw_buttons:
+    name: Direkte Bedienfeld-Tasten des Kessels freigeben
+    description: Stellt alle 6 physischen Bedienfeldtasten (inkl. ENTER, Pfeile und Ein/Aus) in Home Assistant bereit. Im Normalbetrieb deaktiviert lassen.
+  language:
+    name: Sprache der Entitäten
+    description: "auto = Sprache aus Home Assistant übernehmen (cs, sk, en, pl, de, hu, ru, uk, it, fr; andere -> en) oder manuell wählen."
+  debug:
+    name: Debug-Modus
+    description: Aktiviert ausführliche Protokollierung beim Durchlaufen der Menüseiten im Add-on-Log.
