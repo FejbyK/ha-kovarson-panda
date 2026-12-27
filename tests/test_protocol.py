@@ -9,6 +9,7 @@ from protocol import (
     StableFilter,
     build_button_packets,
     build_panel_packet,
+    classify_incoming_frame,
     crc8_panda,
     decode_lcd_payload,
     validate_serial_url,
@@ -69,6 +70,43 @@ class TestProtocol(unittest.TestCase):
         bad_frame[6] ^= 0x01
         ok3, _, _ = verify_incoming_frame_crc(bytes(bad_frame))
         self.assertFalse(ok3)
+
+    def test_classify_incoming_frame_accepts_crc_verified_alt_mode(self):
+        # Standard frame (line 3, frame[3] == 0x93)
+        std_body = bytes([0xAA, 0x03, 0x06, 0x93, 0x49]) + b"Minuta      "
+        std_frame = std_body + bytes([crc8_panda(std_body), 0x00])
+        self.assertEqual(
+            classify_incoming_frame(std_frame, strict_crc=False)[:3],
+            (True, False, True),
+        )
+        self.assertEqual(
+            classify_incoming_frame(std_frame, strict_crc=True)[:3],
+            (True, False, True),
+        )
+
+        # Alternate edit-mode / backlight frame (line 3, frame[3] == 0xA3) with valid CRC-8
+        alt_body = bytes([0xAA, 0x03, 0x06, 0xA3, 0x49]) + b" :34        "
+        alt_frame = alt_body + bytes([crc8_panda(alt_body), 0x00])
+        self.assertEqual(
+            classify_incoming_frame(alt_frame, strict_crc=False)[:3],
+            (True, True, True),
+        )
+
+        # Alternate frame with invalid CRC-8 must be rejected
+        bad_alt = bytearray(alt_frame)
+        bad_alt[10] ^= 0xFF
+        self.assertEqual(
+            classify_incoming_frame(bytes(bad_alt), strict_crc=False)[:3],
+            (False, False, False),
+        )
+
+        # Invalid line_id or sync bytes rejected
+        bad_line = bytearray(std_frame)
+        bad_line[1] = 0x09
+        self.assertEqual(classify_incoming_frame(bytes(bad_line))[:3], (False, False, False))
+        bad_sync = bytearray(std_frame)
+        bad_sync[0] = 0x55
+        self.assertEqual(classify_incoming_frame(bytes(bad_sync))[:3], (False, False, False))
 
     def test_decode_lcd_payload(self):
         self.assertEqual(decode_lcd_payload(b"Tzad=60\x03C\x00\x00 "), "Tzad=60°C")

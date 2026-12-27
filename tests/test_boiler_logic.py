@@ -242,9 +242,12 @@ class TestBoilerLogic(unittest.TestCase):
 
     def test_parse_time_field(self):
         self.assertEqual(parse_time_field(("NASTAVENI", "HODIN", "", "23:58"), "hour"), 23)
+        self.assertEqual(parse_time_field(("Hodina", "", "", "23:"), "hour"), 23)
         self.assertEqual(parse_time_field(("NASTAVENI", "HODIN", "", "7"), "hour"), 7)
         self.assertEqual(parse_time_field(("NASTAVENI", "MINUT", "", "23:58"), "minute"), 58)
+        self.assertEqual(parse_time_field(("Minuta", "", "", ":34"), "minute"), 34)
         self.assertEqual(parse_time_field(("NASTAVENI", "MINUT", "", "05"), "minute"), 5)
+        self.assertEqual(parse_time_field(("Den", "", "", "NE"), "day"), 6)
         self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "23:58 PO"), "day"), 0)
         self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "PN"), "day"), 0)
         self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "MO"), "day"), 0)

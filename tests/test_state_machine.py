@@ -396,6 +396,45 @@ class TestTimeSyncController(unittest.TestCase):
         self.assertEqual(ctrl.tick(7.4, True, ("21:55 NOR", "", "", "Dozor"), target_dt), "done")
         self.assertIn("nerozpoznán", ctrl.last_message)
 
+    def test_real_v222c_time_screens(self):
+        ctrl = TimeSyncController()
+        target_dt = datetime(2026, 12, 27, 23, 36, 10)  # Sunday (6)
+        self.assertTrue(ctrl.start(is_main_screen=True))
+
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.6, False, ("Nastaveni", "casu", "", "23:34 NE"), target_dt))
+        _press_tx(ctrl, 1.0, "enter")
+        hr_screen = ("Hodina", "", "", "23:")
+        self.assertIsNone(ctrl.tick(1.6, False, hr_screen, target_dt))
+        self.assertIsNone(ctrl.tick(1.7, False, hr_screen, target_dt))
+
+        _press_tx(ctrl, 2.0, "sipka_nahoru")
+        min_screen = ("Minuta", "", "", ":34")
+        self.assertIsNone(ctrl.tick(2.6, False, min_screen, target_dt))
+        self.assertIsNone(ctrl.tick(2.7, False, min_screen, target_dt))
+
+        _press_tx(ctrl, 3.0, "enter")
+        self.assertIsNone(ctrl.tick(3.8, False, min_screen, target_dt))
+        t = 4.0
+        for mv in (":35", ":36"):
+            _press_tx(ctrl, t, "sipka_nahoru")
+            ctrl.on_live_snapshot(("Minuta", "", "", ""))
+            ctrl.on_live_snapshot(("Minuta", "", "", mv))
+            ctrl.on_live_snapshot(("Minuta", "", "", mv))
+            self.assertIsNone(ctrl.tick(t + 0.4, False, min_screen, target_dt))
+            t += 1.0
+
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, ("Minuta", "", "", ":36"), target_dt))
+        t += 1.0
+        _press_tx(ctrl, t, "sipka_nahoru")
+        day_screen = ("Den", "", "", "NE")
+        self.assertIsNone(ctrl.tick(t + 0.6, False, day_screen, target_dt))
+        self.assertIsNone(ctrl.tick(t + 0.7, False, day_screen, target_dt))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertEqual(ctrl.tick(t + 0.4, True, ("23:36 D/N", "", "Tzad = 61°C", "Dozor"), target_dt), "done")
+
 
 if __name__ == "__main__":
     unittest.main()

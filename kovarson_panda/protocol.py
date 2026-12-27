@@ -57,6 +57,29 @@ def verify_incoming_frame_crc(frame: bytes) -> tuple[bool, int, int]:
     return (rx == calc_full or rx == calc_no_sync), calc_full, calc_no_sync
 
 
+def classify_incoming_frame(frame: bytes, strict_crc: bool = False) -> tuple[bool, bool, bool, int, int]:
+    """Classify a 19-byte incoming RS485 frame, accepting CRC-verified alternate frame[3] modes.
+
+    Normal frames use frame[3] == 0x90 + line_id. When the boiler switches backlight/edit mode
+    (e.g. time/parameter edit, manual mode, alarm), frame[3] may differ while CRC-8 over
+    frame[:17] remains valid.
+
+    Returns (accepted, is_alt_mode, crc_ok, calc_full, calc_no_sync).
+    """
+    if len(frame) != 19 or frame[0] != 0xAA or frame[18] != 0x00:
+        return False, False, False, 0, 0
+    line_id = frame[1]
+    if not (0 <= line_id <= 5):
+        return False, False, False, 0, 0
+    crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
+    if frame[3] == (0x90 + line_id):
+        accepted = (not strict_crc) or crc_ok
+        return accepted, False, crc_ok, calc_full, calc_no_sync
+    if frame[17] == calc_full:
+        return True, True, True, calc_full, calc_no_sync
+    return False, False, False, calc_full, calc_no_sync
+
+
 def decode_lcd_payload(payload: bytes) -> str:
     """Decode a 12-byte LCD line payload from an RS485 frame to printable text."""
     return "".join("°" if x == 3 else (chr(x) if 32 <= x <= 126 else " ") for x in payload).strip()

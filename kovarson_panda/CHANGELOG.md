@@ -1,3 +1,9 @@
+## 1.12.2
+
+- Opravena ztráta příchozích RS485 rámců při vstupu kotle do editačního režimu (např. při synchronizaci času nebo úpravě parametrů, kdy kotel mění podsvícení displeje a bajt `frame[3]`): doplněk nyní přes `classify_incoming_frame(...)` přijímá i rámce s alternativním `frame[3]`, pokud projdou ověřením CRC-8 (`frame[:17]`), a diagnosticky je zaznamenává (`[DEBUG][FRAME-ALT]`, případně `[DEBUG][RAW-UNRECOGNIZED]`).
+- Upřesněn parser `parse_time_field` pro reálné obrazovky firmwaru `v2.22c` (`Hodina / 23:`, `Minuta / :34`, `Den / NE`).
+- Ztišeno a omezeno periodické logování `rs485_kvalita_attributes` (Web UI aktualizace po 5 s, MQTT publikace po 30 s nebo při změně kvality/chyb/reconnectů; bez debug režimu bez výpisu JSON řádku do stdout).
+
 ## 1.12.1
 
 - Opraveno občasné vynechávání tlačítek na sběrnici RS485:

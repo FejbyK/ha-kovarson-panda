@@ -50,6 +50,7 @@ from protocol import (
     Rs485Diagnostics,
     StableFilter,
     build_button_packets,
+    classify_incoming_frame,
     decode_lcd_payload,
     validate_serial_url,
     verify_incoming_frame_crc,
@@ -58,7 +59,7 @@ from state_machine import ParameterWriteController, PresetModeController, TimeSy
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.12.1"
+ADDON_VERSION = "1.12.2"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -1094,8 +1095,12 @@ def main() -> int:
     last_numeric_tuv_target = 50
     last_op_state = ""
     last_op_result = ""
-    last_rs485_stats_publish = 0.0
+    last_web_stats_update = 0.0
+    last_mqtt_stats_publish = 0.0
+    last_stats_sig: tuple | None = None
     last_web_mqtt_online: bool | None = None
+    seen_alt_headers: set[tuple[int, int]] = set()
+    last_raw_dump_at = 0.0
     tx_stale_skip_streak = 0
     next_housekeeping_at = 0.0
     last_time_sync_check_at = 0.0
@@ -1146,13 +1151,14 @@ def main() -> int:
             availability_published = state
             print(f"[MQTT] availability = {state}")
 
-    def send(key: str, value) -> None:
+    def send(key: str, value, quiet: bool = False) -> None:
         if value is not None and last_published.get(key) != value:
             client.publish(f"{base_topic}/{key}", str(value), retain=True)
             last_published[key] = value
             if not key.endswith("_attributes"):
                 web_state.set_value(key, value)
-            print(f"[MQTT] {key} = {value}")
+            if not quiet:
+                print(f"[MQTT] {key} = {value}")
 
     def send_confirmed(key: str, value) -> bool:
         if value is None:
@@ -1215,15 +1221,20 @@ def main() -> int:
         web_state.set_operation_update(op_info, diag_message=diag_msg)
 
     def publish_rs485_stats(force: bool = False) -> None:
-        nonlocal last_rs485_stats_publish
+        nonlocal last_web_stats_update, last_mqtt_stats_publish, last_stats_sig
         now_s = time.monotonic()
-        if not force and (now_s - last_rs485_stats_publish) < 10.0:
+        need_web = force or (now_s - last_web_stats_update) >= 5.0
+        if not need_web:
             return
-        last_rs485_stats_publish = now_s
+        last_web_stats_update = now_s
         attrs = rs485_diag.to_attributes(strict_crc=strict_crc, connection=conn_label)
-        send("rs485_kvalita", attrs["quality_pct"])
-        send("rs485_kvalita_attributes", json.dumps(attrs, ensure_ascii=False))
         web_state.update(rs485_stats=attrs)
+        sig = (attrs["quality_pct"], attrs["frames_crc_err"], attrs["serial_reconnects"])
+        if force or sig != last_stats_sig or (now_s - last_mqtt_stats_publish) >= 30.0:
+            last_mqtt_stats_publish = now_s
+            last_stats_sig = sig
+            send("rs485_kvalita", attrs["quality_pct"])
+            send("rs485_kvalita_attributes", json.dumps(attrs, ensure_ascii=False), quiet=not debug)
 
     def write_rs485(packet: bytes, is_button_press: bool) -> None:
         nonlocal button_pressed
@@ -1755,9 +1766,15 @@ def main() -> int:
             if len(buf) >= 19 and buf[-19] == 0xaa and buf[-1] == 0x00:
                 frame = bytes(buf[-19:])
                 line_id = frame[1]
+                is_std_header = 0 <= line_id <= 5 and frame[3] == (0x90 + line_id)
+                accepted = False
+                is_alt_mode = False
+                crc_checked = False
+                crc_ok = False
+                calc_full = 0
+                calc_no_sync = 0
 
-                if 0 <= line_id <= 5 and frame[3] == (0x90 + line_id):
-                    crc_checked = False
+                if is_std_header:
                     if strict_crc:
                         crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
                         rs485_diag.record_frame(crc_ok)
@@ -1775,7 +1792,16 @@ def main() -> int:
                                 )
                             buf.clear()
                             continue
+                    accepted = True
+                elif 0 <= line_id <= 5:
+                    accepted, is_alt_mode, crc_ok, calc_full, calc_no_sync = classify_incoming_frame(
+                        frame, strict_crc=strict_crc
+                    )
+                    crc_checked = True
+                    if accepted:
+                        rs485_diag.record_frame(crc_ok)
 
+                if accepted:
                     last_valid_frame_at = time.monotonic()
                     post_tx_logs: list[str] = []
                     post_tx_op: tuple[str, str] | None = None
@@ -1914,12 +1940,19 @@ def main() -> int:
                                 f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
                                 f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
                             )
-                    elif debug and line_id not in debug_crc_logged:
+                    elif debug and not is_alt_mode and line_id not in debug_crc_logged:
                         debug_crc_logged.add(line_id)
                         print(
                             f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
                             f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
                         )
+
+                    if is_alt_mode and (line_id, frame[3]) not in seen_alt_headers:
+                        seen_alt_headers.add((line_id, frame[3]))
+                        alt_msg = f"ALT line={line_id} f3=0x{frame[3]:02x} hex={frame.hex(' ')}"
+                        if debug:
+                            print(f"[DEBUG][FRAME-ALT] {alt_msg}")
+                        web_state.append_diag("FRAME", alt_msg)
 
                     for log_msg in post_tx_logs:
                         print(log_msg)
@@ -1930,7 +1963,7 @@ def main() -> int:
                         rs485_online = True
                         set_availability(True)
 
-                    if debug and line_id not in debug_logged_lines:
+                    if debug and is_std_header and line_id not in debug_logged_lines:
                         debug_logged_lines.add(line_id)
                         print(f"[DEBUG][FRAME] Ukázkový rámec řádku {line_id}: {frame.hex(' ')}")
 
@@ -2056,6 +2089,18 @@ def main() -> int:
 
                 buf.clear()
             elif len(buf) > 64:
+                now_raw = time.monotonic()
+                if (
+                    rs485_online
+                    and (now_raw - last_valid_frame_at) > 1.5
+                    and len(buf) >= 38
+                    and (now_raw - last_raw_dump_at) >= 3.0
+                ):
+                    last_raw_dump_at = now_raw
+                    raw_hex = bytes(buf[-38:]).hex(" ")
+                    if debug:
+                        print(f"[DEBUG][RAW-UNRECOGNIZED] {raw_hex}")
+                    web_state.append_diag("RAW", raw_hex)
                 del buf[:-19]
 
     finally:

@@ -431,6 +431,10 @@ def parse_time_field(snapshot: tuple[str, str, str, str], field: str) -> int | N
         if m:
             v = int(m.group(1))
             return v if 0 <= v <= 23 else None
+        m = re.search(r"(\d{1,2})\s*:", l3)
+        if m:
+            v = int(m.group(1))
+            return v if 0 <= v <= 23 else None
         m = re.search(r"\b(\d{1,2})\b", l3)
         if m:
             v = int(m.group(1))
@@ -441,6 +445,10 @@ def parse_time_field(snapshot: tuple[str, str, str, str], field: str) -> int | N
         m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", l3)
         if m:
             v = int(m.group(2))
+            return v if 0 <= v <= 59 else None
+        m = re.search(r":\s*(\d{2})", l3)
+        if m:
+            v = int(m.group(1))
             return v if 0 <= v <= 59 else None
         m = re.search(r"\b(\d{1,2})\b", l3)
         if m:
