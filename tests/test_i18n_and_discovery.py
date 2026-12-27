@@ -248,7 +248,7 @@ class TestI18nAndDiscovery(unittest.TestCase):
         h_on(None, None, SimpleNamespace(topic="kovarson_panda/cmd/target_temperature", payload=b"120", retain=False))
         h_on(None, None, SimpleNamespace(topic="kovarson_panda/cmd/set_doba_podavani", payload=b"15", retain=True))
         h_on(None, None, SimpleNamespace(topic="kovarson_panda/cmd/target_temperature", payload=b"nan", retain=False))
-        self.assertEqual(q_on.get_nowait(), ("set_param", ("pozadovana_teplota_kotle_ut", 62)))
+        self.assertEqual(q_on.get_nowait(), ("climate_target_temp", 62))
         self.assertEqual(q_on.get_nowait(), ("set_param", ("doba_podavani", 15)))
         self.assertTrue(q_on.empty())
 

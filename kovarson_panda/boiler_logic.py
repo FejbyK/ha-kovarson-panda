@@ -68,6 +68,18 @@ WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
     "teplota_vypnuti_regulatoru":   ParameterSpec("teplota_vypnuti_regulatoru", 25, 35, 1, "°C", "mdi:power-standby", "temperature"),
 }
 
+# Verified from real v2.22c menu traversal order: these 8 parameters are closer via UP from main screen.
+MENU_SEARCH_UP_PARAMS: frozenset[str] = frozenset({
+    "pozadovana_teplota_kotle_ut",
+    "nocni_korekce",
+    "ekonomicka_korekce",
+    "teplota_zapnuti_cerpadla_ut",
+    "teplota_vypnuti_cerpadla_tuv",
+    "doba_podavani",
+    "doba_mezi_podavanim",
+    "nasobek_podavani",
+})
+
 
 def _in_range(value: float | int, low: float | int, high: float | int) -> bool:
     return low <= value <= high
@@ -515,6 +527,78 @@ def resolve_preset_mode_code(payload: str, tr: dict) -> str | None:
         if norm == _normalize_mode_token(code) or norm == _normalize_mode_token(label):
             return code.upper()
     return None
+
+
+def _clamp(value: int, low: int, high: int) -> int:
+    return max(low, min(high, value))
+
+
+def resolve_climate_target_write(
+    requested_temp: int,
+    *,
+    mode_code: str | None,
+    effective_tzad: int | None,
+    base_temp: int | None,
+    night_corr: int | None,
+    eco_corr: int | None,
+    dhw_priority: bool = False,
+) -> tuple[str, int, str]:
+    """Rozhodne, zda cílovou teplotu z entity climate zapsat přes korekci (D/N, EKO), nebo kompenzovanou základní teplotu."""
+    mode = (mode_code or "").strip().upper()
+    if dhw_priority:
+        target = _clamp(requested_temp, 35, 90)
+        return (
+            "pozadovana_teplota_kotle_ut",
+            target,
+            f"priorita TUV aktivní: zapisuji základní teplotu kotle {target} °C",
+        )
+
+    has_effective = isinstance(effective_tzad, int) and not isinstance(effective_tzad, bool)
+    has_base = isinstance(base_temp, int) and not isinstance(base_temp, bool)
+    has_night = isinstance(night_corr, int) and not isinstance(night_corr, bool)
+    has_eco = isinstance(eco_corr, int) and not isinstance(eco_corr, bool)
+
+    if has_effective and has_base:
+        active_offset: int | None = effective_tzad - base_temp
+    elif mode == "EKO" and has_eco:
+        active_offset = eco_corr
+    else:
+        active_offset = None
+
+    if (
+        mode == "D/N"
+        and has_base
+        and active_offset is not None
+        and active_offset != 0
+        and ((has_night and active_offset == night_corr) or (not has_night and -10 <= active_offset <= 10))
+    ):
+        needed_corr = requested_temp - base_temp
+        if -10 <= needed_corr <= 10:
+            return (
+                "nocni_korekce",
+                needed_corr,
+                f"režim D/N (noc): upravuji noční korekci na {needed_corr:+d} °C (základní {base_temp} °C zachována -> cíl {requested_temp} °C)",
+            )
+
+    if mode == "EKO" and has_base:
+        needed_corr = requested_temp - base_temp
+        if -10 <= needed_corr <= 0:
+            return (
+                "ekonomicka_korekce",
+                needed_corr,
+                f"režim EKO: upravuji ekonomickou korekci na {needed_corr:+d} °C (základní {base_temp} °C zachována -> cíl {requested_temp} °C)",
+            )
+
+    if active_offset is not None and active_offset != 0:
+        new_base = _clamp(requested_temp - active_offset, 35, 90)
+        return (
+            "pozadovana_teplota_kotle_ut",
+            new_base,
+            f"kompenzuji aktivní korekci {active_offset:+d} °C: zapisuji základní teplotu {new_base} °C (cíl {requested_temp} °C)",
+        )
+
+    target = _clamp(requested_temp, 35, 90)
+    return ("pozadovana_teplota_kotle_ut", target, f"zapisuji základní teplotu kotle {target} °C")
 
 
 # Backwards compatibility re-export (moved to state_machine.py)

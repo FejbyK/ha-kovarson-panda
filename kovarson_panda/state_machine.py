@@ -1,14 +1,18 @@
 """State machines for safe RS485 panel navigation and LCD-verified parameter writes."""
 
+from datetime import timedelta
+
 from alarms import normalize_lcd_text
 
 
 class PresetModeController:
     """Bezpečný stavový automat pro cyklické doklikání požadovaného pracovního režimu."""
 
-    MAX_STEPS = 6
+    MAX_STEPS = 10
+    MAX_UNIQUE_MODES = 6
     MAX_HOME_RETRIES = 3
     MAX_STALL_RETRIES = 2
+    RELEASE_COOLDOWN_S = 0.4
     HOME_WAIT_S = 0.6
     MODE_WAIT_S = 2.0
 
@@ -21,6 +25,7 @@ class PresetModeController:
         self.stall_retries = 0
         self.prev_code: str | None = None
         self.seen_codes: set[str] = set()
+        self.release_until = 0.0
         self.wait_until = 0.0
         self.last_message = ""
 
@@ -37,6 +42,7 @@ class PresetModeController:
         self.stall_retries = 0
         self.prev_code = None
         self.seen_codes = set()
+        self.release_until = 0.0
         self.wait_until = 0.0
 
     def start(self, target_code: str, is_main_screen: bool, current_code: str | None) -> bool:
@@ -52,6 +58,7 @@ class PresetModeController:
         self.home_retries = 0
         self.stall_retries = 0
         self.press_count = 0
+        self.release_until = 0.0
 
         if is_main_screen:
             self.prev_code = cur
@@ -73,6 +80,8 @@ class PresetModeController:
                     self.last_message = f"režim už je {cur}, přeskakuji."
                     self.reset()
                     return "done"
+                if now < self.release_until:
+                    return None
                 self.prev_code = cur
                 self.seen_codes = {cur}
                 self.press_count = 0
@@ -94,9 +103,11 @@ class PresetModeController:
                 self.last_message = f"režim úspěšně přepnut na {cur} ({self.steps} kroků)."
                 self.reset()
                 return "done"
+            if now < self.release_until:
+                return None
             if is_main_screen and cur and cur != self.prev_code:
                 self.stall_retries = 0
-                if cur in self.seen_codes or self.steps >= self.MAX_STEPS:
+                if cur in self.seen_codes or len(self.seen_codes) >= self.MAX_UNIQUE_MODES or self.steps >= self.MAX_STEPS:
                     seen_list = ", ".join(sorted(self.seen_codes))
                     self.last_message = (
                         f"režim {self.target_code} není v cyklu kotle dostupný "
@@ -127,6 +138,7 @@ class PresetModeController:
                 self.state = "RELEASE_HOME"
             return ("zpet", True)
         if self.state == "RELEASE_HOME":
+            self.release_until = now + self.RELEASE_COOLDOWN_S
             self.wait_until = now + self.HOME_WAIT_S
             self.state = "WAIT_HOME"
             return ("idle", False)
@@ -137,6 +149,7 @@ class PresetModeController:
             return ("zmena_rezimu", True)
         if self.state == "RELEASE_MODE":
             self.steps += 1
+            self.release_until = now + self.RELEASE_COOLDOWN_S
             self.wait_until = now + self.MODE_WAIT_S
             self.state = "WAIT_CHANGE"
             return ("idle", False)
@@ -170,6 +183,7 @@ class ParameterWriteController:
         self.final_is_off: bool = False
         self._target_is_off: bool = False
         self.page_title_norm = ""
+        self._find_btn = "sipka_dolu"
         self.press_count = 0
         self.home_retries = 0
         self.find_steps = 0
@@ -201,6 +215,7 @@ class ParameterWriteController:
         self.current_val = None
         self._target_is_off = False
         self.page_title_norm = ""
+        self._find_btn = "sipka_dolu"
         self.press_count = 0
         self.home_retries = 0
         self.find_steps = 0
@@ -270,6 +285,7 @@ class ParameterWriteController:
         self.reset()
         self.param_key = param_key
         self.last_param_key = param_key
+        self._find_btn = "sipka_nahoru" if param_key in MENU_SEARCH_UP_PARAMS else "sipka_dolu"
         self.target_val = internal_target
         self._target_is_off = target_is_off
         self.final_value = None
@@ -525,7 +541,7 @@ class ParameterWriteController:
             self.press_count += 1
             if self.press_count >= 2:
                 self.state = "FIND_RELEASE_DOWN"
-            return ("sipka_dolu", True)
+            return (self._find_btn, True)
         if self.state == "FIND_RELEASE_DOWN":
             self._step_sent_at = now
             self.wait_until = now + self.FIND_WAIT_S
@@ -618,6 +634,11 @@ class TimeSyncController:
         self._confirmed_live_val: int | None = None
         self._abort_after_save = False
         self._outcome = "aborted"
+        self.wait_for_minute_boundary = False
+        self.commit_dt = None
+        self.lead_s = 10.0
+        self._commit_wait_started_at = 0.0
+        self._commit_slipped = False
         self.wait_until = 0.0
         self.last_message = ""
 
@@ -650,11 +671,27 @@ class TimeSyncController:
         self._confirmed_live_val = None
         self._abort_after_save = False
         self._outcome = "aborted"
+        self.wait_for_minute_boundary = False
+        self.commit_dt = None
+        self.lead_s = 10.0
+        self._commit_wait_started_at = 0.0
+        self._commit_slipped = False
         self.wait_until = 0.0
 
-    def start(self, is_main_screen: bool) -> bool:
+    def start(
+        self,
+        is_main_screen: bool,
+        wait_for_minute_boundary: bool = True,
+        initial_drift_minutes: int | None = None,
+    ) -> bool:
         self.reset()
-        if is_main_screen:
+        self.wait_for_minute_boundary = bool(wait_for_minute_boundary)
+        est_steps = min(30, abs(int(initial_drift_minutes))) if isinstance(initial_drift_minutes, int) else 2
+        self.lead_s = float(min(45, max(10, est_steps + 8)))
+        if self.wait_for_minute_boundary:
+            self.state = "WAIT_SYNC_WINDOW"
+            self.last_message = "čekám na celou minutu (:00) pro přesnou synchronizaci..."
+        elif is_main_screen:
             self.state = "FIND_SEND_DOWN"
             self.last_message = "hledám stránku nastavení času..."
         else:
@@ -719,6 +756,27 @@ class TimeSyncController:
         stable_snapshot: tuple[str, str, str, str] | None,
         target_dt,
     ) -> str | None:
+        eff_dt = self.commit_dt if self.commit_dt is not None else target_dt
+
+        if self.state == "WAIT_SYNC_WINDOW":
+            if self.commit_dt is None:
+                base_min = target_dt.replace(second=0, microsecond=0)
+                candidate = base_min + timedelta(minutes=1)
+                if (candidate - target_dt).total_seconds() < self.lead_s:
+                    candidate += timedelta(minutes=1)
+                self.commit_dt = candidate
+            remaining = (self.commit_dt - target_dt).total_seconds()
+            if remaining > self.lead_s:
+                return None
+            self.press_count = 0
+            if is_main_screen:
+                self.state = "FIND_SEND_DOWN"
+                self.last_message = f"hledám stránku nastavení času (cíl {self.commit_dt.strftime('%H:%M:00')})..."
+            else:
+                self.state = "HOME_START_SEND"
+                self.last_message = f"vracím DOMŮ před synchronizací na {self.commit_dt.strftime('%H:%M:00')}..."
+            return None
+
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
                 self.press_count = 0
@@ -794,13 +852,13 @@ class TimeSyncController:
                 return None
 
             field_name, modulo = self.FIELDS[self.field_index]
-            target_val = self._target_for_field(field_name, target_dt)
+            target_val = self._target_for_field(field_name, eff_dt)
             cur_val = parse_time_field(stable_snapshot, field_name)
 
             if cur_val is None:
                 if field_name == "day" and self.edited_any:
                     self.last_message = (
-                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
+                        f"čas kotle synchronizován na {eff_dt.strftime('%H:%M')} "
                         "(den v týdnu nerozpoznán, ponechán)."
                     )
                     self._enter_return_home("done")
@@ -816,8 +874,8 @@ class TimeSyncController:
                     self.state = "NEXT_FIELD_SEND_UP"
                 else:
                     self.last_message = (
-                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
-                        f"({DAY_KEYS_ORDER[target_dt.weekday()]})."
+                        f"čas kotle synchronizován na {eff_dt.strftime('%H:%M')} "
+                        f"({DAY_KEYS_ORDER[eff_dt.weekday()]})."
                     )
                     self._enter_return_home("done")
                 return None
@@ -835,7 +893,7 @@ class TimeSyncController:
         elif self.state == "FIELD_EDIT_ENTER_WAIT":
             if now >= self.wait_until:
                 field_name, modulo = self.FIELDS[self.field_index]
-                self._prepare_time_step(self._target_for_field(field_name, target_dt), modulo)
+                self._prepare_time_step(self._target_for_field(field_name, eff_dt), modulo)
             return None
 
         elif self.state == "FIELD_EDIT_WAIT_VALUE":
@@ -851,9 +909,24 @@ class TimeSyncController:
                 self.current_val = self._confirmed_live_val
                 self.unchanged_steps = 0
                 self.edited_any = True
-                target_val = self._target_for_field(field_name, target_dt)
+                target_val = self._target_for_field(field_name, eff_dt)
                 if self.current_val == target_val or self.field_steps >= self.MAX_FIELD_STEPS:
                     self._abort_after_save = False
+                    if (
+                        field_name == "minute"
+                        and self.current_val == target_val
+                        and self.wait_for_minute_boundary
+                        and self.commit_dt is not None
+                    ):
+                        if target_dt > self.commit_dt + timedelta(seconds=2) and not self._commit_slipped:
+                            self._commit_slipped = True
+                            self.commit_dt = target_dt.replace(second=0, microsecond=0) + timedelta(minutes=1)
+                            self._prepare_time_step(self.commit_dt.minute, 60)
+                            return None
+                        if target_dt < self.commit_dt - timedelta(milliseconds=250):
+                            self._commit_wait_started_at = now
+                            self.state = "FIELD_EDIT_WAIT_COMMIT"
+                            return None
                     self.press_count = 0
                     self.state = "FIELD_EDIT_SAVE_SEND"
                 else:
@@ -876,7 +949,17 @@ class TimeSyncController:
                         )
                         self._enter_return_home("aborted")
                 else:
-                    self._prepare_time_step(self._target_for_field(field_name, target_dt), modulo)
+                    self._prepare_time_step(self._target_for_field(field_name, eff_dt), modulo)
+            return None
+
+        elif self.state == "FIELD_EDIT_WAIT_COMMIT":
+            if (
+                self.commit_dt is None
+                or target_dt >= self.commit_dt - timedelta(milliseconds=250)
+                or (now - self._commit_wait_started_at) >= 12.0
+            ):
+                self.press_count = 0
+                self.state = "FIELD_EDIT_SAVE_SEND"
             return None
 
         elif self.state == "FIELD_EDIT_SAVE_WAIT":
@@ -889,8 +972,8 @@ class TimeSyncController:
                     self.state = "NEXT_FIELD_SEND_UP"
                 else:
                     self.last_message = (
-                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
-                        f"({DAY_KEYS_ORDER[target_dt.weekday()]})."
+                        f"čas kotle synchronizován na {eff_dt.strftime('%H:%M')} "
+                        f"({DAY_KEYS_ORDER[eff_dt.weekday()]})."
                     )
                     self._enter_return_home("done")
             return None
@@ -1017,6 +1100,7 @@ class TimeSyncController:
 
 from boiler_logic import (  # noqa: E402
     DAY_KEYS_ORDER,
+    MENU_SEARCH_UP_PARAMS,
     WRITABLE_PARAMETERS,
     circular_step_direction,
     extract_editable_param_value,

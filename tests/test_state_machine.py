@@ -35,8 +35,8 @@ class TestParameterWriteController(unittest.TestCase):
                 ctrl = ParameterWriteController()
                 self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 63, True))
 
-                # Find page
-                _press_tx(ctrl, 0.0, "sipka_dolu")
+                # Find page (shortest direction: UP for pozadovana_teplota_kotle_ut)
+                _press_tx(ctrl, 0.0, "sipka_nahoru")
                 page = ("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C")
                 self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
 
@@ -69,7 +69,7 @@ class TestParameterWriteController(unittest.TestCase):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 58, True))
 
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         _press_tx(ctrl, 1.0, "enter")
@@ -91,7 +91,7 @@ class TestParameterWriteController(unittest.TestCase):
     def test_already_at_target_skips_enter(self):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 60, True))
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         # Must go straight to zpet (never enter)
@@ -102,7 +102,7 @@ class TestParameterWriteController(unittest.TestCase):
     def test_start_from_vyp_steps_up_to_numeric_range(self):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("teplota_zapnuti_cerpadla_ut", 26, True))
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("TEPLOTA", "ZAPNUTI", "CERPADLA", "VYP")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         _press_tx(ctrl, 1.0, "enter")
@@ -124,7 +124,7 @@ class TestParameterWriteController(unittest.TestCase):
     def test_safety_page_title_lock_aborts_without_enter(self):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 62, True))
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         _press_tx(ctrl, 1.0, "enter")
@@ -142,7 +142,7 @@ class TestParameterWriteController(unittest.TestCase):
     def test_boiler_internal_limit_saves_reached_boundary(self):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 80, True))
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("POZADOVANA", "TEPLOTA", "KOTLE", "74 °C")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         _press_tx(ctrl, 1.0, "enter")
@@ -167,7 +167,7 @@ class TestParameterWriteController(unittest.TestCase):
     def test_oscillation_guard_saves_closest_value(self):
         ctrl = ParameterWriteController()
         self.assertTrue(ctrl.start("pozadovana_teplota_kotle_ut", 61, True))
-        _press_tx(ctrl, 0.0, "sipka_dolu")
+        _press_tx(ctrl, 0.0, "sipka_nahoru")
         page = ("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C")
         self.assertIsNone(ctrl.tick(0.6, False, page, self.tr))
         _press_tx(ctrl, 1.0, "enter")
@@ -191,16 +191,16 @@ class TestParameterWriteController(unittest.TestCase):
 
     def test_write_vyp_off_on_supported_params_and_persist_final_fields(self):
         cases = [
-            ("doba_podavani", ("DOBA", "PODAVANI", "", "2 s"), "1 s", 0),
-            ("doba_profouknuti_ventilatoru", ("DOBA", "PROFOUKNUTI", "VENTILATORU", "5 s"), None, None),
-            ("teplota_vypnuti_cerpadla_tuv", ("T.U.V.", "VYP.", "CERPADLA", "30 °C"), None, 0),
-            ("teplota_zapnuti_cerpadla_ut", ("TEPLOTA", "ZAPNUTI", "CERPADLA", "25 °C"), None, None),
+            ("doba_podavani", ("DOBA", "PODAVANI", "", "2 s"), "1 s", 0, "sipka_nahoru"),
+            ("doba_profouknuti_ventilatoru", ("DOBA", "PROFOUKNUTI", "VENTILATORU", "5 s"), None, None, "sipka_dolu"),
+            ("teplota_vypnuti_cerpadla_tuv", ("T.U.V.", "VYP.", "CERPADLA", "30 °C"), None, 0, "sipka_nahoru"),
+            ("teplota_zapnuti_cerpadla_ut", ("TEPLOTA", "ZAPNUTI", "CERPADLA", "25 °C"), None, None, "sipka_nahoru"),
         ]
-        for key, start_page, mid_val, target_arg in cases:
+        for key, start_page, mid_val, target_arg, find_btn in cases:
             with self.subTest(param=key):
                 ctrl = ParameterWriteController()
                 self.assertTrue(ctrl.start(key, target_arg, True))
-                _press_tx(ctrl, 0.0, "sipka_dolu")
+                _press_tx(ctrl, 0.0, find_btn)
                 self.assertIsNone(ctrl.tick(0.6, False, start_page, self.tr))
                 _press_tx(ctrl, 1.0, "enter")
                 self.assertIsNone(ctrl.tick(1.8, False, start_page, self.tr))
@@ -239,7 +239,7 @@ class TestTimeSyncController(unittest.TestCase):
     def test_full_three_field_happy_path_with_circular_wrap_and_blink(self):
         ctrl = TimeSyncController()
         target_dt = datetime(2026, 12, 28, 0, 1, 10)  # Monday (0)
-        self.assertTrue(ctrl.start(is_main_screen=True))
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
 
         # 1. Navigate to NASTAVENI CASU
         _press_tx(ctrl, 0.0, "sipka_dolu")
@@ -314,7 +314,7 @@ class TestTimeSyncController(unittest.TestCase):
     def test_skips_matching_hour_and_day(self):
         ctrl = TimeSyncController()
         target_dt = datetime(2026, 12, 28, 21, 55, 10)  # Monday (0)
-        self.assertTrue(ctrl.start(is_main_screen=True))
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
 
         _press_tx(ctrl, 0.0, "sipka_dolu")
         self.assertIsNone(ctrl.tick(0.6, False, ("NASTAVENI CASU", "", "", "21:54 PO"), target_dt))
@@ -348,7 +348,7 @@ class TestTimeSyncController(unittest.TestCase):
     def test_safety_page_title_lock_aborts_without_enter(self):
         ctrl = TimeSyncController()
         target_dt = datetime(2026, 12, 28, 22, 10, 10)
-        self.assertTrue(ctrl.start(is_main_screen=True))
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
         _press_tx(ctrl, 0.0, "sipka_dolu")
         self.assertIsNone(ctrl.tick(0.6, False, ("NASTAVENI CASU", "", "", "21:10 PO"), target_dt))
         _press_tx(ctrl, 1.0, "enter")
@@ -369,7 +369,7 @@ class TestTimeSyncController(unittest.TestCase):
     def test_graceful_done_when_day_screen_unrecognized_after_edits(self):
         ctrl = TimeSyncController()
         target_dt = datetime(2026, 12, 28, 21, 55, 10)
-        self.assertTrue(ctrl.start(is_main_screen=True))
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
         _press_tx(ctrl, 0.0, "sipka_dolu")
         self.assertIsNone(ctrl.tick(0.6, False, ("NASTAVENI CASU", "", "", "21:54 PO"), target_dt))
         _press_tx(ctrl, 1.0, "enter")
@@ -399,7 +399,7 @@ class TestTimeSyncController(unittest.TestCase):
     def test_real_v222c_time_screens(self):
         ctrl = TimeSyncController()
         target_dt = datetime(2026, 12, 27, 23, 36, 10)  # Sunday (6)
-        self.assertTrue(ctrl.start(is_main_screen=True))
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
 
         _press_tx(ctrl, 0.0, "sipka_dolu")
         self.assertIsNone(ctrl.tick(0.6, False, ("Nastaveni", "casu", "", "23:34 NE"), target_dt))
@@ -434,6 +434,92 @@ class TestTimeSyncController(unittest.TestCase):
         t += 1.0
         _press_tx(ctrl, t, "zpet")
         self.assertEqual(ctrl.tick(t + 0.4, True, ("23:36 D/N", "", "Tzad = 61°C", "Dozor"), target_dt), "done")
+
+    def test_wait_for_minute_boundary_commits_at_zero_seconds_and_midnight_rollover(self):
+        ctrl = TimeSyncController()
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=True, initial_drift_minutes=-1))
+        self.assertEqual(ctrl.state, "WAIT_SYNC_WINDOW")
+
+        # At 23:59:35 (25 s left > lead_s=10): stay safely waiting on main screen
+        self.assertIsNone(ctrl.tick(0.0, True, ("23:58 D/N", "", "", "Dozor"), datetime(2026, 12, 27, 23, 59, 35)))
+        self.assertEqual(ctrl.state, "WAIT_SYNC_WINDOW")
+        self.assertEqual(ctrl.commit_dt, datetime(2026, 12, 28, 0, 0, 0))
+
+        # At 23:59:51 (9 s left <= 10 s): begin navigating to Nastaveni casu
+        self.assertIsNone(ctrl.tick(16.0, True, ("23:58 D/N", "", "", "Dozor"), datetime(2026, 12, 27, 23, 59, 51)))
+        self.assertEqual(ctrl.state, "FIND_SEND_DOWN")
+
+        _press_tx(ctrl, 16.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(16.6, False, ("Nastaveni", "casu", "", "23:58 NE"), datetime(2026, 12, 27, 23, 59, 52)))
+        _press_tx(ctrl, 17.0, "enter")
+        hr_screen = ("Hodina", "", "", "23:")
+        self.assertIsNone(ctrl.tick(17.6, False, hr_screen, datetime(2026, 12, 27, 23, 59, 53)))
+        self.assertIsNone(ctrl.tick(17.7, False, hr_screen, datetime(2026, 12, 27, 23, 59, 53)))
+
+        # Step hour 23 -> 00 (UP wrap)
+        _press_tx(ctrl, 18.0, "enter")
+        self.assertIsNone(ctrl.tick(18.8, False, hr_screen, datetime(2026, 12, 27, 23, 59, 54)))
+        _press_tx(ctrl, 18.9, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Hodina", "", "", "00:"))
+        ctrl.on_live_snapshot(("Hodina", "", "", "00:"))
+        self.assertIsNone(ctrl.tick(19.2, False, hr_screen, datetime(2026, 12, 27, 23, 59, 54)))
+        _press_tx(ctrl, 19.3, "enter")
+        self.assertIsNone(ctrl.tick(20.1, False, ("Hodina", "", "", "00:"), datetime(2026, 12, 27, 23, 59, 55)))
+
+        # Move to minute: 58 -> 59 -> 00
+        _press_tx(ctrl, 20.2, "sipka_nahoru")
+        min_screen = ("Minuta", "", "", ":58")
+        self.assertIsNone(ctrl.tick(20.8, False, min_screen, datetime(2026, 12, 27, 23, 59, 55)))
+        self.assertIsNone(ctrl.tick(20.9, False, min_screen, datetime(2026, 12, 27, 23, 59, 55)))
+        _press_tx(ctrl, 21.0, "enter")
+        self.assertIsNone(ctrl.tick(21.8, False, min_screen, datetime(2026, 12, 27, 23, 59, 56)))
+        for idx, mv in enumerate((":59", ":00")):
+            t = 21.9 + idx * 0.6
+            _press_tx(ctrl, t, "sipka_nahoru")
+            ctrl.on_live_snapshot(("Minuta", "", "", mv))
+            ctrl.on_live_snapshot(("Minuta", "", "", mv))
+            self.assertIsNone(ctrl.tick(t + 0.4, False, min_screen, datetime(2026, 12, 27, 23, 59, 57)))
+
+        # Must hold in FIELD_EDIT_WAIT_COMMIT until 23:59:59.750+
+        self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
+        self.assertIsNone(ctrl.tick(23.5, False, min_screen, datetime(2026, 12, 27, 23, 59, 58)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
+        self.assertIsNone(ctrl.tick(24.0, False, min_screen, datetime(2026, 12, 27, 23, 59, 59, 800000)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
+
+        _press_tx(ctrl, 24.1, "enter")
+        self.assertIsNone(ctrl.tick(24.9, False, ("Minuta", "", "", ":00"), datetime(2026, 12, 28, 0, 0, 0)))
+
+        # Day updates to Monday (PO) from commit_dt
+        _press_tx(ctrl, 25.0, "sipka_nahoru")
+        day_screen = ("Den", "", "", "NE")
+        self.assertIsNone(ctrl.tick(25.6, False, day_screen, datetime(2026, 12, 28, 0, 0, 1)))
+        self.assertIsNone(ctrl.tick(25.7, False, day_screen, datetime(2026, 12, 28, 0, 0, 1)))
+        _press_tx(ctrl, 25.8, "enter")
+        self.assertIsNone(ctrl.tick(26.6, False, day_screen, datetime(2026, 12, 28, 0, 0, 2)))
+        _press_tx(ctrl, 26.7, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Den", "", "", "PO"))
+        ctrl.on_live_snapshot(("Den", "", "", "PO"))
+        self.assertIsNone(ctrl.tick(27.0, False, day_screen, datetime(2026, 12, 28, 0, 0, 2)))
+        _press_tx(ctrl, 27.1, "enter")
+        self.assertIsNone(ctrl.tick(27.9, False, ("Den", "", "", "PO"), datetime(2026, 12, 28, 0, 0, 3)))
+        _press_tx(ctrl, 28.0, "zpet")
+        self.assertEqual(ctrl.tick(28.4, True, ("00:00 D/N", "", "", "Dozor"), datetime(2026, 12, 28, 0, 0, 3)), "done")
+        self.assertIn("00:00", ctrl.last_message)
+        self.assertIn("PO", ctrl.last_message)
+
+    def test_field_edit_wait_commit_safety_timeout(self):
+        ctrl = TimeSyncController()
+        ctrl.wait_for_minute_boundary = True
+        ctrl.commit_dt = datetime(2026, 12, 28, 12, 5, 0)
+        ctrl.state = "FIELD_EDIT_WAIT_COMMIT"
+        ctrl._commit_wait_started_at = 10.0
+        # Still before target and under 12 s timeout -> wait
+        self.assertIsNone(ctrl.tick(20.0, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 45)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
+        # At 12 s elapsed -> commit safely before boiler edit timeout
+        self.assertIsNone(ctrl.tick(22.1, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 47)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
 
 
 if __name__ == "__main__":

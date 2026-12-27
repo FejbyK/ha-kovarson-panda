@@ -36,7 +36,7 @@ from web_ui import WebUIServer, WebUIState
 class TestWebUI(unittest.TestCase):
     def test_state_updates_diag_ring_buffer_and_shutdown(self):
         state = WebUIState(tr=i18n.TRANSLATIONS["cs"], config_info={"version": "1.12.0"}, max_diag_entries=3)
-        state.update(lcd_lines=["21:55 NOR", "Tzad=60°C"], is_main_screen=True, rs485_online=True)
+        state.update(lcd_lines=["21:55 NOR", "Tzad=60°C"], is_main_screen=True, edit_mode=True, rs485_online=True)
         state.set_value("teplota_kotle", 61.5)
         for idx in range(5):
             state.append_diag("LCD", f"line-{idx}")
@@ -44,6 +44,7 @@ class TestWebUI(unittest.TestCase):
         snap = state.get_snapshot()
         self.assertEqual(snap["lcd_lines"], ["21:55 NOR", "Tzad=60°C", "", ""])
         self.assertTrue(snap["is_main_screen"])
+        self.assertTrue(snap["edit_mode"])
         self.assertTrue(snap["rs485_online"])
         self.assertEqual(snap["values"]["teplota_kotle"], 61.5)
         self.assertEqual(len(snap["diag_log"]), 3)
@@ -121,6 +122,8 @@ class TestWebUI(unittest.TestCase):
             self.assertIn("./api/events", html)
             self.assertIn("./api/command", html)
             self.assertIn("./api/diagnostics", html)
+            self.assertIn('id="panda-unit"', html)
+            self.assertIn('id="seg-display"', html)
 
             code, headers, body = self._request(server, "/api/state")
             self.assertEqual(code, 200)

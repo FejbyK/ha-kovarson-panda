@@ -15,6 +15,7 @@ from boiler_logic import (
     is_boiler_off_state,
     parse_menu_values,
     parse_time_field,
+    resolve_climate_target_write,
     resolve_preset_mode_code,
 )
 from i18n import TRANSLATIONS
@@ -167,19 +168,19 @@ class TestBoilerLogic(unittest.TestCase):
         tx.append(ctrl.next_tx_action(t))
         tx.append(ctrl.next_tx_action(t + 0.1))
         tx.append(ctrl.next_tx_action(t + 0.2))
-        self.assertIsNone(ctrl.tick(t + 0.3, True, "EKO"))
+        self.assertIsNone(ctrl.tick(t + 0.7, True, "EKO"))
 
         # Step 2: EKO -> D/N
-        tx.append(ctrl.next_tx_action(t + 0.4))
-        tx.append(ctrl.next_tx_action(t + 0.5))
-        tx.append(ctrl.next_tx_action(t + 0.6))
-        self.assertIsNone(ctrl.tick(t + 0.7, True, "D/N"))
-
-        # Step 3: D/N -> KAL
         tx.append(ctrl.next_tx_action(t + 0.8))
         tx.append(ctrl.next_tx_action(t + 0.9))
         tx.append(ctrl.next_tx_action(t + 1.0))
-        self.assertEqual(ctrl.tick(t + 1.1, True, "KAL"), "done")
+        self.assertIsNone(ctrl.tick(t + 1.5, True, "D/N"))
+
+        # Step 3: D/N -> KAL
+        tx.append(ctrl.next_tx_action(t + 1.6))
+        tx.append(ctrl.next_tx_action(t + 1.7))
+        tx.append(ctrl.next_tx_action(t + 1.8))
+        self.assertEqual(ctrl.tick(t + 1.9, True, "KAL"), "done")
         self.assertFalse(ctrl.active)
         self.assertEqual(
             tx,
@@ -192,11 +193,11 @@ class TestBoilerLogic(unittest.TestCase):
         self.assertEqual(ctrl.next_tx_action(1.0), ("zpet", True))
         self.assertEqual(ctrl.next_tx_action(1.1), ("zpet", True))
         self.assertEqual(ctrl.next_tx_action(1.2), ("idle", False))
-        self.assertIsNone(ctrl.tick(1.3, True, "NOR"))
-        self.assertEqual(ctrl.next_tx_action(1.4), ("zmena_rezimu", True))
-        self.assertEqual(ctrl.next_tx_action(1.5), ("zmena_rezimu", True))
-        self.assertEqual(ctrl.next_tx_action(1.6), ("idle", False))
-        self.assertEqual(ctrl.tick(1.7, True, "EKO"), "done")
+        self.assertIsNone(ctrl.tick(1.7, True, "NOR"))
+        self.assertEqual(ctrl.next_tx_action(1.8), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(1.9), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(2.0), ("idle", False))
+        self.assertEqual(ctrl.tick(2.1, True, "EKO"), "done")
         self.assertFalse(ctrl.active)
 
     def test_preset_mode_controller_detects_unreachable_mode_loop(self):
@@ -206,12 +207,12 @@ class TestBoilerLogic(unittest.TestCase):
             ctrl.next_tx_action(0.0)
             ctrl.next_tx_action(0.1)
             ctrl.next_tx_action(0.2)
-            self.assertIsNone(ctrl.tick(0.3, True, next_code))
+            self.assertIsNone(ctrl.tick(0.7, True, next_code))
 
         ctrl.next_tx_action(1.0)
         ctrl.next_tx_action(1.1)
         ctrl.next_tx_action(1.2)
-        self.assertEqual(ctrl.tick(1.3, True, "NOR"), "aborted")
+        self.assertEqual(ctrl.tick(1.7, True, "NOR"), "aborted")
         self.assertFalse(ctrl.active)
         self.assertIn("TERM", ctrl.last_message)
 
@@ -230,6 +231,50 @@ class TestBoilerLogic(unittest.TestCase):
                 self.assertEqual(outcome, "aborted")
             t += 4.0
         self.assertFalse(ctrl.active)
+
+    def test_preset_mode_controller_release_cooldown_and_stall_budget(self):
+        ctrl = PresetModeController()
+        self.assertTrue(ctrl.start("NOR", is_main_screen=True, current_code="D/N"))
+
+        # Release cooldown holds intermediate mode in WAIT_CHANGE until >= 0.4 s after btn_idle
+        ctrl.next_tx_action(0.0)
+        ctrl.next_tx_action(0.1)
+        ctrl.next_tx_action(0.2)  # release_until = 0.6
+        self.assertIsNone(ctrl.tick(0.5, True, "KAL"))
+        self.assertIsNone(ctrl.next_tx_action(0.55))
+        self.assertIsNone(ctrl.tick(0.7, True, "KAL"))
+        self.assertEqual(ctrl.next_tx_action(0.75), ("zmena_rezimu", True))
+
+        # Target code finishes immediately even before cooldown expires
+        ctrl2 = PresetModeController()
+        self.assertTrue(ctrl2.start("KAL", is_main_screen=True, current_code="D/N"))
+        ctrl2.next_tx_action(0.0)
+        ctrl2.next_tx_action(0.1)
+        ctrl2.next_tx_action(0.2)  # release_until = 0.6
+        self.assertEqual(ctrl2.tick(0.3, True, "KAL"), "done")
+
+        # 3-step transition (D/N -> KAL -> TERM -> NOR) with 2 stall retries per step (> 6 presses)
+        ctrl3 = PresetModeController()
+        self.assertTrue(ctrl3.start("NOR", is_main_screen=True, current_code="D/N"))
+        t = 0.0
+        transitions = [("D/N", "KAL"), ("KAL", "TERM"), ("TERM", "NOR")]
+        for prev_mode, next_mode in transitions:
+            for retry in range(ctrl3.MAX_STALL_RETRIES):
+                ctrl3.next_tx_action(t)
+                ctrl3.next_tx_action(t + 0.1)
+                ctrl3.next_tx_action(t + 0.2)
+                self.assertIsNone(ctrl3.tick(t + 2.5, True, prev_mode))
+                t += 3.0
+            ctrl3.next_tx_action(t)
+            ctrl3.next_tx_action(t + 0.1)
+            ctrl3.next_tx_action(t + 0.2)
+            outcome = ctrl3.tick(t + 0.7, True, next_mode)
+            if next_mode == "NOR":
+                self.assertEqual(outcome, "done")
+            else:
+                self.assertIsNone(outcome)
+            t += 1.0
+        self.assertFalse(ctrl3.active)
 
     def test_clock_drift_minutes(self):
         self.assertEqual(compute_clock_drift_minutes("21:55", datetime(2026, 12, 27, 21, 55)), 0)
@@ -263,6 +308,97 @@ class TestBoilerLogic(unittest.TestCase):
         self.assertEqual(circular_step_direction(1, 58, 60), "sipka_dolu")
         self.assertEqual(circular_step_direction(6, 0, 7), "sipka_nahoru")
         self.assertEqual(circular_step_direction(0, 6, 7), "sipka_dolu")
+
+    def test_resolve_climate_target_write(self):
+        # User scenario: D/N night 65/-4/61 -> request 62 adjusts nocni_korekce to -3
+        param, val, reason = resolve_climate_target_write(
+            62,
+            mode_code="D/N",
+            effective_tzad=61,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("nocni_korekce", -3))
+        self.assertIn("D/N", reason)
+
+        # D/N night out of correction range (50 - 65 = -15) -> compensated base temp 50 - (-4) = 54
+        param, val, _ = resolve_climate_target_write(
+            50,
+            mode_code="D/N",
+            effective_tzad=61,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 54))
+
+        # D/N day (effective == base) -> direct base temp write
+        param, val, _ = resolve_climate_target_write(
+            62,
+            mode_code="D/N",
+            effective_tzad=65,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 62))
+
+        # EKO in correction range (-10..0): 62 - 65 = -3 -> ekonomicka_korekce = -3
+        param, val, _ = resolve_climate_target_write(
+            62,
+            mode_code="EKO",
+            effective_tzad=60,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("ekonomicka_korekce", -3))
+
+        # EKO above base (68 - 65 = +3 > 0) -> compensated base temp 68 - (-5) = 73
+        param, val, _ = resolve_climate_target_write(
+            68,
+            mode_code="EKO",
+            effective_tzad=60,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 73))
+
+        # KAL with active offset -3 (62 - 65) -> compensated base temp 64 - (-3) = 67
+        param, val, _ = resolve_climate_target_write(
+            64,
+            mode_code="KAL",
+            effective_tzad=62,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 67))
+
+        # DHW priority active -> direct base temp write (clamped to 35..90)
+        param, val, _ = resolve_climate_target_write(
+            62,
+            mode_code="D/N",
+            effective_tzad=61,
+            base_temp=65,
+            night_corr=-4,
+            eco_corr=-5,
+            dhw_priority=True,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 62))
+
+        # Unknown base_temp fallback -> direct base temp write
+        param, val, _ = resolve_climate_target_write(
+            62,
+            mode_code="D/N",
+            effective_tzad=61,
+            base_temp=None,
+            night_corr=-4,
+            eco_corr=-5,
+        )
+        self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 62))
 
 
 if __name__ == "__main__":

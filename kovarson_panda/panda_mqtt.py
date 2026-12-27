@@ -43,6 +43,7 @@ from boiler_logic import (
     is_boiler_heating_state,
     is_boiler_off_state,
     parse_menu_values,
+    resolve_climate_target_write,
     resolve_preset_mode_code,
 )
 from i18n import TRANSLATIONS, resolve_language, resolve_timezone
@@ -59,7 +60,7 @@ from state_machine import ParameterWriteController, PresetModeController, TimeSy
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.12.2"
+ADDON_VERSION = "1.12.3"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -72,6 +73,7 @@ POWER_COOLDOWN_SECONDS = 5.0
 SINGLE_RELEASE_COOLDOWN_SECONDS = 0.25
 MAX_TX_STALE_SKIPS = 3
 MACRO_DEBOUNCE_SECONDS = 2.0
+USER_ACTIVITY_QUIET_SECONDS = 60.0
 RS485_OFFLINE_TIMEOUT = 60.0
 AUTO_TIME_SYNC_CONFIRM_SECONDS = 65.0
 AUTO_TIME_SYNC_SUCCESS_COOLDOWN = 6 * 3600.0
@@ -683,7 +685,7 @@ def build_command_dispatcher(
             if not (35 <= val <= 90):
                 _reject_param("pozadovana_teplota_kotle_ut")
                 return 400, "Cílová teplota kotle musí být 35..90 °C."
-            item = ("set_param", ("pozadovana_teplota_kotle_ut", val))
+            item = ("climate_target_temp", val)
         elif action == "water_heater_temperature":
             if not enable_water_heater:
                 return 403, "Entita water_heater není povolena (enable_water_heater=false)."
@@ -778,6 +780,8 @@ def build_command_dispatcher(
             elif item[0] == "set_param":
                 label = "VYP" if (item[1][1] == 0 and WRITABLE_PARAMETERS[item[1][0]].allow_off) else item[1][1]
                 msg = f"Požadavek zápisu parametru: {item[1][0]} = {label}"
+            elif item[0] == "climate_target_temp":
+                msg = f"Požadavek cílové teploty climate: {item[1]} °C"
             elif item[0] == "water_heater_on":
                 msg = "Požadavek zapnutí bojleru TUV (eco)"
             else:
@@ -1079,6 +1083,7 @@ def main() -> int:
     last_published: dict = {}
     stable_filter = StableFilter(required_matches=2)
     is_main_screen = False
+    current_mode_code: str | None = None
     rs485_online = False
     availability_published: str | None = None
     last_valid_frame_at = 0.0
@@ -1104,6 +1109,8 @@ def main() -> int:
     tx_stale_skip_streak = 0
     next_housekeeping_at = 0.0
     last_time_sync_check_at = 0.0
+    last_user_activity_at = 0.0
+    last_web_edit_mode = False
     single_done_msg = ""
 
     preset_ctrl = PresetModeController()
@@ -1174,7 +1181,7 @@ def main() -> int:
 
     def republish_param_state(param_key: str) -> None:
         republish_state(param_key)
-        if param_key == "pozadovana_teplota_kotle_ut":
+        if param_key in ("pozadovana_teplota_kotle_ut", "nocni_korekce", "ekonomicka_korekce"):
             republish_state("zadana_teplota")
         elif param_key == "teplota_vypnuti_cerpadla_tuv":
             republish_state("teplota_vypnuti_cerpadla_tuv_num")
@@ -1197,7 +1204,6 @@ def main() -> int:
         elif param_key == "pozadovana_teplota_kotle_ut":
             if final_val is not None:
                 send(param_key, final_val)
-                send("zadana_teplota", final_val)
         else:
             send(param_key, 0 if final_is_off else final_val)
 
@@ -1265,17 +1271,19 @@ def main() -> int:
         nonlocal nav_state, active_btn, press_count, power_cooldown_until
         nonlocal pending_climate_mode, suppress_lcd_preview, next_auto_refresh
         nonlocal params_step, params_same_count, params_last_snapshot
-        nonlocal next_auto_time_sync_allowed
+        nonlocal next_auto_time_sync_allowed, last_user_activity_at
 
         if nav_state != "IDLE":
             return
 
         if not cmd_queue.empty():
             action, arg = cmd_queue.get_nowait()
+            if arg != "auto":
+                last_user_activity_at = time.monotonic()
             if action == "climate_mode":
                 pending_climate_mode = arg
             elif action == "preset_mode":
-                if preset_ctrl.start(arg, is_main_screen, last_published.get("rezim_kod")):
+                if preset_ctrl.start(arg, is_main_screen, current_mode_code or last_published.get("rezim_kod")):
                     print(f"[RS485] Climate: {preset_ctrl.last_message}")
                     nav_state = "PRESET_MODE"
                     set_operation("switching_mode", detail=str(arg))
@@ -1307,6 +1315,33 @@ def main() -> int:
                     print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
                     republish_param_state("teplota_vypnuti_cerpadla_tuv")
                     set_operation("idle", last_result=param_write_ctrl.last_message)
+            elif action == "climate_target_temp":
+                requested_temp = int(arg)
+                if last_published.get("alarm") == "ON":
+                    msg = "Změna cílové teploty climate zamítnuta (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_state("zadana_teplota")
+                    set_operation("idle", last_result=msg)
+                else:
+                    param_key, param_val, reason = resolve_climate_target_write(
+                        requested_temp,
+                        mode_code=last_published.get("rezim_kod"),
+                        effective_tzad=last_published.get("zadana_teplota"),
+                        base_temp=last_published.get("pozadovana_teplota_kotle_ut"),
+                        night_corr=last_published.get("nocni_korekce"),
+                        eco_corr=last_published.get("ekonomicka_korekce"),
+                        dhw_priority=(last_published.get("priorita_tuv") == "ON"),
+                    )
+                    print(f"[RS485] Climate teplota: {reason}")
+                    if param_write_ctrl.start(param_key, param_val, is_main_screen):
+                        print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                        nav_state = "PARAM_WRITE"
+                        set_operation("writing_param", detail=f"{param_key}={param_val}")
+                    else:
+                        print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                        republish_param_state(param_key)
+                        republish_state("zadana_teplota")
+                        set_operation("idle", last_result=param_write_ctrl.last_message)
             elif action == "set_param":
                 param_key, target_val = arg
                 if last_published.get("alarm") == "ON":
@@ -1330,7 +1365,11 @@ def main() -> int:
                     if arg == "auto":
                         next_auto_time_sync_allowed = time.monotonic() + AUTO_TIME_SYNC_RETRY_COOLDOWN
                     set_operation("idle", last_result=msg)
-                elif time_sync_ctrl.start(is_main_screen):
+                elif time_sync_ctrl.start(
+                    is_main_screen,
+                    wait_for_minute_boundary=True,
+                    initial_drift_minutes=last_published.get("odchylka_casu_kotle"),
+                ):
                     print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
                     suppress_lcd_preview = (arg == "auto")
                     nav_state = "TIME_SYNC"
@@ -1587,14 +1626,21 @@ def main() -> int:
                             suppress_lcd_preview = False
                             set_operation("idle", last_result=msg)
                 elif nav_state == "PRESET_MODE":
-                    preset_outcome = preset_ctrl.tick(now, is_main_screen, last_published.get("rezim_kod"))
+                    preset_outcome = preset_ctrl.tick(
+                        now,
+                        is_main_screen,
+                        current_mode_code or last_published.get("rezim_kod"),
+                    )
                     if preset_outcome is not None:
                         if preset_ctrl.last_message:
                             print(f"[RS485] Climate: {preset_ctrl.last_message}")
-                        if preset_outcome == "aborted":
-                            republish_state("rezim")
                         nav_state = "IDLE"
                         suppress_lcd_preview = False
+                        if current_mode_code:
+                            send("rezim_kod", current_mode_code)
+                            send("rezim", tr["mode_names"].get(current_mode_code.upper(), current_mode_code))
+                        if preset_outcome == "aborted":
+                            republish_state("rezim")
                         set_operation("idle", last_result=preset_ctrl.last_message)
                 elif nav_state == "PARAM_WRITE":
                     write_outcome = param_write_ctrl.tick(now, is_main_screen, stable_snapshot, tr)
@@ -1664,11 +1710,13 @@ def main() -> int:
                             send("odchylka_casu_kotle", drift)
 
                     # Automatická synchronizace času kotle při trvalé odchylce >= práh (max 1× za sekundu)
+                    user_quiet = (now - last_user_activity_at) >= USER_ACTIVITY_QUIET_SECONDS
                     if (
                         auto_time_sync_threshold > 0
                         and rs485_online
                         and nav_state == "IDLE"
                         and cmd_queue.empty()
+                        and user_quiet
                         and (now - last_time_sync_check_at) >= 1.0
                     ):
                         last_time_sync_check_at = now
@@ -1690,7 +1738,6 @@ def main() -> int:
                                 and now >= next_auto_time_sync_allowed
                                 and is_main_screen
                                 and last_published.get("alarm") != "ON"
-                                and 5 <= now_dt_sync.second <= 45
                             ):
                                 print(
                                     f"[AUTO] Odchylka času kotle ({cur_drift} min, nesoulad dne: {day_mismatch}) "
@@ -1706,7 +1753,9 @@ def main() -> int:
 
                     # Jednorázové automatické načtení parametrů kotle po startu
                     if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
-                        if last_published.get("alarm") == "ON" or not is_main_screen:
+                        if not user_quiet:
+                            auto_params_at = last_user_activity_at + USER_ACTIVITY_QUIET_SECONDS
+                        elif last_published.get("alarm") == "ON" or not is_main_screen:
                             auto_params_at = now + 60.0
                         else:
                             print("[AUTO] Spouštím jednorázové načtení parametrů kotle po startu...")
@@ -1718,7 +1767,9 @@ def main() -> int:
 
                     # Plánovač automatického načítání teplot (s pojistkou proti rušení menu a při aktivním alarmu)
                     if refresh_interval > 0 and now >= next_auto_refresh and nav_state == "IDLE" and cmd_queue.empty():
-                        if last_published.get("alarm") == "ON":
+                        if not user_quiet:
+                            next_auto_refresh = last_user_activity_at + USER_ACTIVITY_QUIET_SECONDS
+                        elif last_published.get("alarm") == "ON":
                             print("[AUTO] Aktivní alarm kotle, odkládám automatické načítání teplot o 60 s.")
                             next_auto_refresh = now + 60.0
                         elif is_main_screen and rs485_online:
@@ -1748,6 +1799,7 @@ def main() -> int:
                 suppress_lcd_preview = False
                 button_pressed = False
                 is_main_screen = False
+                current_mode_code = None
                 tx_stale_skip_streak = 0
                 buf.clear()
                 stable_filter.reset()
@@ -1834,6 +1886,8 @@ def main() -> int:
                                         nav_state = "RELEASE_HOME_START"
                                 elif nav_state == "RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
+                                    prev_snapshot = None
+                                    stable_snapshot = None
                                     wait_until = time.monotonic() + 0.4
                                     nav_state = "WAIT_HOME"
                                 elif nav_state == "SEND_UP":
@@ -1862,6 +1916,8 @@ def main() -> int:
                                         post_tx_op = ("idle", "Obrazovka se nepřepnula")
                                 elif nav_state == "RELEASE_HOME_END":
                                     write_rs485(btn_idle, False)
+                                    prev_snapshot = None
+                                    stable_snapshot = None
                                     wait_until = time.monotonic() + 0.35
                                     nav_state = "VERIFY_HOME"
                                 elif nav_state == "PARAMS_SEND_HOME_START":
@@ -1871,6 +1927,8 @@ def main() -> int:
                                         nav_state = "PARAMS_RELEASE_HOME_START"
                                 elif nav_state == "PARAMS_RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
+                                    prev_snapshot = None
+                                    stable_snapshot = None
                                     wait_until = time.monotonic() + 0.4
                                     nav_state = "PARAMS_WAIT_HOME"
                                 elif nav_state == "PARAMS_SEND_DOWN":
@@ -1890,16 +1948,35 @@ def main() -> int:
                                     if tx_action is not None:
                                         btn_name, is_press = tx_action
                                         write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                        if not is_press and preset_ctrl.state == "WAIT_HOME":
+                                            prev_snapshot = None
+                                            stable_snapshot = None
                                 elif nav_state == "PARAM_WRITE":
                                     tx_action = param_write_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
                                         btn_name, is_press = tx_action
                                         write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                        if not is_press and param_write_ctrl.state in (
+                                            "HOME_START_WAIT",
+                                            "FIND_WAIT_PAGE",
+                                            "RETURN_WAIT_HOME",
+                                        ):
+                                            prev_snapshot = None
+                                            stable_snapshot = None
                                 elif nav_state == "TIME_SYNC":
                                     tx_action = time_sync_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
                                         btn_name, is_press = tx_action
                                         write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                        if not is_press and time_sync_ctrl.state in (
+                                            "HOME_START_WAIT",
+                                            "FIND_WAIT_PAGE",
+                                            "SUBMENU_ENTER_WAIT",
+                                            "NEXT_FIELD_WAIT_UP",
+                                            "RETURN_WAIT_HOME",
+                                        ):
+                                            prev_snapshot = None
+                                            stable_snapshot = None
                             except (serial.SerialException, OSError) as exc:
                                 print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
                                 try:
@@ -1914,6 +1991,7 @@ def main() -> int:
                                 suppress_lcd_preview = False
                                 button_pressed = False
                                 is_main_screen = False
+                                current_mode_code = None
                                 tx_stale_skip_streak = 0
                                 buf.clear()
                                 stable_filter.reset()
@@ -2008,8 +2086,10 @@ def main() -> int:
                                     send("odchylka_casu_kotle", drift)
                             mode_code = m_time.group(2).strip()
                             if mode_code and stable_filter.confirm("rezim_kod", mode_code):
-                                send("rezim_kod", mode_code)
-                                send("rezim", tr["mode_names"].get(mode_code.upper(), mode_code))
+                                current_mode_code = mode_code
+                                if nav_state != "PRESET_MODE":
+                                    send("rezim_kod", mode_code)
+                                    send("rezim", tr["mode_names"].get(mode_code.upper(), mode_code))
                         else:
                             is_main_screen = False
                     elif line_id in (1, 2, 3):
@@ -2030,13 +2110,19 @@ def main() -> int:
                                         if any(x not in (0, 3) and not (32 <= x <= 126) for x in raw):
                                             print(f"[DEBUG][LCD-HEX] L{idx}={raw.hex(' ')}")
                                     last_debug_snapshot = stable_snapshot
-                                if stable_snapshot != last_web_snapshot:
-                                    web_state.update(lcd_lines=list(stable_snapshot), is_main_screen=is_main_screen)
-                                    web_state.append_diag(
-                                        "LCD",
-                                        f"main={is_main_screen} | " + " | ".join(stable_snapshot),
+                                if stable_snapshot != last_web_snapshot or is_alt_mode != last_web_edit_mode:
+                                    web_state.update(
+                                        lcd_lines=list(stable_snapshot),
+                                        is_main_screen=is_main_screen,
+                                        edit_mode=is_alt_mode,
                                     )
-                                    last_web_snapshot = stable_snapshot
+                                    if stable_snapshot != last_web_snapshot:
+                                        web_state.append_diag(
+                                            "LCD",
+                                            f"main={is_main_screen} | " + " | ".join(stable_snapshot),
+                                        )
+                                        last_web_snapshot = stable_snapshot
+                                    last_web_edit_mode = is_alt_mode
                                 if not suppress_lcd_preview:
                                     lcd_state, lcd_attrs = format_lcd_preview(stable_snapshot, is_main_screen)
                                     send("lcd_displej", lcd_state)
@@ -2054,7 +2140,7 @@ def main() -> int:
 
                     # 3. Hodnoty podle obsahu textu (s kontrolou fyzikálních mezí a 2-rámcovou shodou)
                     m_tzad = re.search(r"Tzad\s*=\s*(\d+)", text)
-                    if m_tzad:
+                    if m_tzad and nav_state != "PRESET_MODE":
                         tzad = int(m_tzad.group(1))
                         if _in_range(tzad, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
                             send_confirmed("zadana_teplota", tzad)

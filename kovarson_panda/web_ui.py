@@ -1,4 +1,4 @@
-"""Self-contained Home Assistant Ingress Web UI for Kovarson Panda (virtual LCD & RS485 diagnostics)."""
+"""Self-contained Home Assistant Ingress Web UI for Kovarson Panda (photorealistic panel & diagnostics API)."""
 
 from collections import deque
 from datetime import datetime, timezone
@@ -36,6 +36,7 @@ class WebUIState:
         self.shutting_down = False
         self.lcd_lines: list[str] = ["", "", "", ""]
         self.is_main_screen = False
+        self.edit_mode = False
         self.rs485_online = False
         self.mqtt_online = False
         self.status_byte: int | None = None
@@ -115,6 +116,7 @@ class WebUIState:
             "seq": self.seq,
             "lcd_lines": list(self.lcd_lines),
             "is_main_screen": self.is_main_screen,
+            "edit_mode": self.edit_mode,
             "rs485_online": self.rs485_online,
             "mqtt_online": self.mqtt_online,
             "status_byte": self.status_byte,
@@ -146,6 +148,7 @@ class WebUIState:
                 "mqtt_online": self.mqtt_online,
                 "status_byte": f"0x{self.status_byte:02x}" if isinstance(self.status_byte, int) else None,
                 "is_main_screen": self.is_main_screen,
+                "edit_mode": self.edit_mode,
                 "lcd_lines": list(self.lcd_lines),
                 "rs485_stats": dict(self.rs485_stats),
                 "operation": dict(self.operation),
@@ -178,662 +181,616 @@ _INDEX_HTML = r"""<!DOCTYPE html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kovarson Panda</title>
 <style>
-:root {
-  --bg: #0f1419;
-  --card: #182028;
-  --card-alt: #1f2a34;
-  --border: #2a3744;
-  --text: #e6edf3;
-  --muted: #8b9bb0;
-  --accent: #e03131;
-  --ok: #2f9e44;
-  --warn: #f08c00;
-  --bad: #e03131;
-  --lcd-bg: #103224;
-  --lcd-fg: #96f2a8;
-  --lcd-border: #1e6043;
-  --lcd-alarm-bg: #3b1114;
-  --lcd-alarm-fg: #ffb4b4;
-  --lcd-alarm-border: #a61e24;
-}
 * { box-sizing: border-box; }
-body {
+html, body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-  line-height: 1.4;
-}
-.container {
-  max-width: 1080px;
-  margin: 0 auto;
-  padding: 16px;
-}
-.topbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 12px 16px;
-  margin-bottom: 14px;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 1.15rem;
-  font-weight: 700;
-}
-.brand-dot {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 10px rgba(224,49,49,0.7);
-}
-.badges {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.badge {
-  font-size: 0.78rem;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--card-alt);
-  border: 1px solid var(--border);
-  color: var(--muted);
-  font-weight: 600;
-}
-.badge.ok { color: #b2f2bb; border-color: #2b8a3e; background: rgba(47,158,68,0.18); }
-.badge.bad { color: #ffc9c9; border-color: #c92a2a; background: rgba(224,49,49,0.2); }
-.badge.warn { color: #ffe066; border-color: #e67700; background: rgba(240,140,0,0.18); }
-.tabs {
-  display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-.tab-btn {
-  padding: 8px 16px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--card);
-  color: var(--muted);
-  font-weight: 600;
-  cursor: pointer;
-}
-.tab-btn.active {
-  color: var(--text);
-  background: var(--card-alt);
-  border-color: var(--accent);
-}
-.tab-pane { display: none; }
-.tab-pane.active { display: block; }
-.grid-2 {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 14px;
-  margin-bottom: 14px;
-}
-.card {
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 16px;
-}
-.card h2 {
-  margin: 0 0 12px 0;
-  font-size: 0.95rem;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--muted);
-}
-.lcd {
-  font-family: "JetBrains Mono", "Fira Code", Consolas, monospace;
-  background: var(--lcd-bg);
-  color: var(--lcd-fg);
-  border: 2px solid var(--lcd-border);
-  border-radius: 10px;
-  padding: 14px 16px;
-  font-size: clamp(1rem, 2.5vw, 1.35rem);
-  line-height: 1.45;
-  white-space: pre;
-  overflow-x: auto;
-  min-height: 132px;
-  box-shadow: inset 0 0 18px rgba(0,0,0,0.45);
-  margin-bottom: 12px;
-}
-.lcd.alarm {
-  background: var(--lcd-alarm-bg);
-  color: var(--lcd-alarm-fg);
-  border-color: var(--lcd-alarm-border);
-}
-.leds {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  margin-bottom: 14px;
-}
-@media (max-width: 560px) {
-  .leds { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}
-.led-item {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 0.8rem;
-  padding: 6px 8px;
-  border-radius: 8px;
-  background: var(--card-alt);
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-.led-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: #3a4654;
-  flex-shrink: 0;
-}
-.led-item.on { color: var(--text); border-color: #2b8a3e; }
-.led-item.on .led-dot { background: #40c057; box-shadow: 0 0 8px #40c057; }
-.led-item.on.alarm-led { border-color: #c92a2a; }
-.led-item.on.alarm-led .led-dot { background: #fa5252; box-shadow: 0 0 8px #fa5252; }
-.btn-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-button.ctrl {
-  padding: 9px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--card-alt);
-  color: var(--text);
-  font-size: 0.85rem;
-  font-weight: 600;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-button.ctrl:hover:not(:disabled) { border-color: #5c7080; background: #263340; }
-button.ctrl:active:not(:disabled) { transform: translateY(1px); }
-button.ctrl:disabled { opacity: 0.42; cursor: not-allowed; }
-button.ctrl.primary { border-color: #2b8a3e; background: rgba(47,158,68,0.2); }
-button.ctrl.danger { border-color: #c92a2a; background: rgba(224,49,49,0.2); }
-.btn-row { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.btn-row button.ctrl { flex: 1 1 auto; }
-.hint {
-  margin-top: 8px;
-  font-size: 0.78rem;
-  color: var(--muted);
-}
-.temps-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 10px;
-}
-.temp-box {
-  background: var(--card-alt);
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  padding: 10px 12px;
-}
-.temp-label { font-size: 0.76rem; color: var(--muted); margin-bottom: 4px; }
-.temp-val { font-size: 1.35rem; font-weight: 700; }
-.params-table {
+  padding: 0;
   width: 100%;
-  border-collapse: collapse;
-  font-size: 0.85rem;
-}
-.params-table th, .params-table td {
-  padding: 7px 6px;
-  border-bottom: 1px solid var(--border);
-  text-align: left;
-}
-.params-table th { color: var(--muted); font-weight: 600; font-size: 0.78rem; }
-.param-edit {
+  height: 100%;
+  background: radial-gradient(ellipse at 50% 42%, #1d2026 0%, #0d0f13 62%, #07080a 100%);
+  overflow: hidden;
   display: flex;
-  gap: 5px;
   align-items: center;
+  justify-content: center;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  user-select: none;
 }
-.param-edit input {
-  width: 72px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  border: 1px solid var(--border);
-  background: var(--bg);
-  color: var(--text);
+.stage {
+  width: min(96vw, 1080px);
+  max-height: 94vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 32px 58px rgba(0, 0, 0, 0.85));
 }
+svg#panda-unit {
+  width: 100%;
+  height: auto;
+  max-height: 92vh;
+  display: block;
+}
+.lcd-wrap {
+  width: 100%;
+  height: 100%;
+  border-radius: 5px;
+  padding: 10px 12px;
+  background:
+    linear-gradient(155deg, rgba(255,255,255,0.22) 0%, rgba(255,255,255,0.03) 34%, rgba(0,0,0,0.12) 100%),
+    repeating-linear-gradient(0deg, rgba(0,0,0,0.045) 0px, rgba(0,0,0,0.045) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(90deg, rgba(0,0,0,0.03) 0px, rgba(0,0,0,0.03) 1px, transparent 1px, transparent 3px),
+    radial-gradient(ellipse at 50% 50%, #9bd8ff 0%, #6cc0f7 68%, #4da3e0 100%);
+  box-shadow: inset 0 4px 12px rgba(0,0,0,0.48), inset 0 -2px 6px rgba(0,0,0,0.24);
+  color: #091c2e;
+  font-family: "JetBrains Mono", "DejaVu Sans Mono", "Courier New", monospace;
+  font-weight: 700;
+  font-size: 16.5px;
+  line-height: 1.38;
+  letter-spacing: 0.4px;
+  white-space: pre;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  text-shadow: 0.6px 0.8px 0 rgba(9, 28, 46, 0.22);
+  transition: background 0.25s ease, color 0.25s ease;
+}
+.lcd-wrap.offline {
+  background:
+    linear-gradient(155deg, rgba(255,255,255,0.08) 0%, rgba(0,0,0,0.18) 100%),
+    radial-gradient(ellipse at 50% 50%, #465461 0%, #333e49 75%, #252e36 100%);
+  color: rgba(15, 25, 35, 0.35);
+}
+.lcd-wrap.edit {
+  background:
+    linear-gradient(155deg, rgba(255,255,255,0.20) 0%, rgba(255,255,255,0.02) 34%, rgba(0,0,0,0.14) 100%),
+    repeating-linear-gradient(0deg, rgba(0,0,0,0.04) 0px, rgba(0,0,0,0.04) 1px, transparent 1px, transparent 3px),
+    repeating-linear-gradient(90deg, rgba(0,0,0,0.03) 0px, rgba(0,0,0,0.03) 1px, transparent 1px, transparent 3px),
+    radial-gradient(ellipse at 50% 50%, #52cc78 0%, #37ad5d 68%, #268745 100%);
+  color: #0b2412;
+}
+.lcd-wrap.alarm {
+  background:
+    linear-gradient(155deg, rgba(255,255,255,0.18) 0%, rgba(255,255,255,0.02) 34%, rgba(0,0,0,0.16) 100%),
+    repeating-linear-gradient(0deg, rgba(0,0,0,0.045) 0px, rgba(0,0,0,0.045) 1px, transparent 1px, transparent 3px),
+    radial-gradient(ellipse at 50% 50%, #ec6a5c 0%, #cf4336 70%, #a52d22 100%);
+  color: #290705;
+}
+.lcd-line {
+  height: 1.38em;
+  overflow: hidden;
+  text-overflow: clip;
+}
+.hw-btn {
+  cursor: pointer;
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: transform 0.06s ease, filter 0.12s ease;
+}
+.hw-btn:hover { filter: brightness(1.06); }
+.hw-btn:active { transform: translateY(1.4px) scale(0.975); filter: brightness(0.93); }
+.hw-btn.locked { cursor: not-allowed; }
+.seg-off { fill: rgba(58, 22, 22, 0.22); }
+.seg-on {
+  fill: #ff2b1f;
+  filter: url(#seg-glow);
+}
+.led-dome { transition: fill 0.15s ease, filter 0.15s ease; }
+.led-dome.on { filter: url(#led-glow); }
 .toast {
   position: fixed;
-  right: 16px;
-  bottom: 16px;
-  background: #24303c;
-  border: 1px solid var(--border);
-  color: var(--text);
-  padding: 10px 14px;
-  border-radius: 8px;
-  font-size: 0.85rem;
+  bottom: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(24, 16, 16, 0.92);
+  border: 1px solid rgba(220, 60, 50, 0.55);
+  color: #ffe3e3;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.2s;
-  max-width: 360px;
+  transition: opacity 0.2s ease;
 }
 .toast.show { opacity: 1; }
-.toast.err { border-color: #c92a2a; background: #3b1719; }
-.diag-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-  margin-bottom: 10px;
+.diag-peek {
+  position: fixed;
+  right: 10px;
+  bottom: 8px;
+  font-size: 11px;
+  color: rgba(255,255,255,0.45);
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity 0.2s ease;
 }
-.diag-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.diag-log {
-  background: #0a0e12;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px;
-  font-family: "JetBrains Mono", Consolas, monospace;
-  font-size: 0.78rem;
-  max-height: 440px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.diag-line { padding: 2px 0; border-bottom: 1px solid #161d24; }
-.diag-kind-LCD { color: #74c0fc; }
-.diag-kind-STATUS { color: #ffd43b; }
-.diag-kind-CRC { color: #ff8787; }
-.diag-kind-OP { color: #8ce99a; }
+.diag-peek:hover { opacity: 0.9; }
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="topbar">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span>Kovarson Panda</span>
-      <span class="badge" id="b-version">v1.12.0</span>
-    </div>
-    <div class="badges">
-      <span class="badge" id="b-rs485">RS485: —</span>
-      <span class="badge" id="b-mqtt">MQTT: —</span>
-      <span class="badge" id="b-crc">CRC: —</span>
-      <span class="badge" id="b-op">Operace: —</span>
-    </div>
-  </div>
+<div class="stage">
+<svg id="panda-unit" viewBox="0 0 820 470" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Kovarson Panda">
+  <defs>
+    <filter id="chassis-grain" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.95" numOctaves="2" stitchTiles="stitch" result="noise"/>
+      <feColorMatrix type="saturate" values="0" in="noise" result="gray"/>
+      <feComponentTransfer in="gray" result="alpha">
+        <feFuncA type="linear" slope="0.08"/>
+      </feComponentTransfer>
+      <feBlend in="SourceGraphic" in2="alpha" mode="overlay"/>
+    </filter>
+    <linearGradient id="metal-top" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#4e5054"/>
+      <stop offset="35%" stop-color="#3a3c40"/>
+      <stop offset="100%" stop-color="#27292c"/>
+    </linearGradient>
+    <linearGradient id="metal-front" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#333538"/>
+      <stop offset="15%" stop-color="#26282b"/>
+      <stop offset="85%" stop-color="#1d1f22"/>
+      <stop offset="100%" stop-color="#141517"/>
+    </linearGradient>
+    <linearGradient id="bezel-grad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#767a80"/>
+      <stop offset="14%" stop-color="#5d6166"/>
+      <stop offset="52%" stop-color="#4e5156"/>
+      <stop offset="88%" stop-color="#3e4145"/>
+      <stop offset="100%" stop-color="#2f3235"/>
+    </linearGradient>
+    <linearGradient id="bezel-inner" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2d3033"/>
+      <stop offset="100%" stop-color="#595d62"/>
+    </linearGradient>
+    <linearGradient id="face-white" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2f0e9"/>
+      <stop offset="60%" stop-color="#e7e4dc"/>
+      <stop offset="100%" stop-color="#dad6cc"/>
+    </linearGradient>
+    <linearGradient id="face-red" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ef5033"/>
+      <stop offset="55%" stop-color="#e13c22"/>
+      <stop offset="100%" stop-color="#c62c17"/>
+    </linearGradient>
+    <linearGradient id="btn-face" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f7f5f0"/>
+      <stop offset="65%" stop-color="#e4e0d8"/>
+      <stop offset="100%" stop-color="#ccc7be"/>
+    </linearGradient>
+    <radialGradient id="screw-grad" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="45%" stop-color="#c8ccd0"/>
+      <stop offset="100%" stop-color="#6c7075"/>
+    </radialGradient>
+    <radialGradient id="cap-grad" cx="35%" cy="30%" r="75%">
+      <stop offset="0%" stop-color="#3c3f44"/>
+      <stop offset="70%" stop-color="#212326"/>
+      <stop offset="100%" stop-color="#141618"/>
+    </radialGradient>
+    <radialGradient id="led-off-grad" cx="35%" cy="32%" r="70%">
+      <stop offset="0%" stop-color="#6d5250"/>
+      <stop offset="60%" stop-color="#45302f"/>
+      <stop offset="100%" stop-color="#281a1a"/>
+    </radialGradient>
+    <radialGradient id="led-on-red" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#fff0e0"/>
+      <stop offset="32%" stop-color="#ff5a36"/>
+      <stop offset="72%" stop-color="#e61f12"/>
+      <stop offset="100%" stop-color="#9e0e08"/>
+    </radialGradient>
+    <filter id="led-glow" x="-120%" y="-120%" width="340%" height="340%">
+      <feGaussianBlur stdDeviation="3.4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="seg-glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="1.9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="btn-shadow" x="-30%" y="-30%" width="160%" height="170%">
+      <feDropShadow dx="0" dy="2.2" stdDeviation="2" flood-color="#000" flood-opacity="0.45"/>
+    </filter>
+    <clipPath id="face-clip">
+      <rect x="132" y="102" width="556" height="270" rx="22" ry="22"/>
+    </clipPath>
+    <linearGradient id="glass-sheen" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="rgba(255,255,255,0.12)"/>
+      <stop offset="35%" stop-color="rgba(255,255,255,0.02)"/>
+      <stop offset="100%" stop-color="rgba(0,0,0,0.05)"/>
+    </linearGradient>
+  </defs>
 
-  <div class="tabs">
-    <button class="tab-btn active" data-tab="panel">Panel kotle</button>
-    <button class="tab-btn" data-tab="diag">Diagnostika RS485</button>
-  </div>
+  <!-- Metal Controller Enclosure -->
+  <path d="M58 64 L762 64 L782 110 L782 414 L38 414 L38 110 Z" fill="url(#metal-top)" stroke="#1b1c1f" stroke-width="1.5"/>
+  <rect x="38" y="96" width="744" height="328" rx="10" fill="url(#metal-front)" filter="url(#chassis-grain)" stroke="#18191c" stroke-width="1.5"/>
+  <!-- Bottom feet lip -->
+  <path d="M46 424 L774 424 L768 438 L52 438 Z" fill="#17181b"/>
+  <!-- Enclosure screws -->
+  <g>
+    <circle cx="84" cy="75" r="5" fill="url(#screw-grad)" stroke="#222" stroke-width="0.6"/>
+    <circle cx="736" cy="75" r="5" fill="url(#screw-grad)" stroke="#222" stroke-width="0.6"/>
+    <circle cx="62" cy="401" r="6.2" fill="url(#screw-grad)" stroke="#1f2023" stroke-width="0.8"/>
+    <path d="M58.5 401 L65.5 401 M62 397.5 L62 404.5" stroke="#45484d" stroke-width="1.2"/>
+    <circle cx="758" cy="401" r="6.2" fill="url(#screw-grad)" stroke="#1f2023" stroke-width="0.8"/>
+    <path d="M754.5 401 L761.5 401 M758 397.5 L758 404.5" stroke="#45484d" stroke-width="1.2"/>
+  </g>
 
-  <div id="tab-panel" class="tab-pane active">
-    <div class="grid-2">
-      <div class="card">
-        <h2>Živý LCD displej a stavové LED</h2>
-        <div class="lcd" id="lcd-screen">Načítám data...</div>
-        <div class="leds" id="leds-grid"></div>
-        <div class="btn-row">
-          <button class="ctrl primary" id="btn-power-on">Zapnout kotel</button>
-          <button class="ctrl danger" id="btn-power-off">Vypnout kotel</button>
-        </div>
-        <div class="btn-row" id="modes-row"></div>
-        <div class="btn-row">
-          <button class="ctrl" data-cmd="nacist_teploty" data-val="PRESS">Načíst teploty</button>
-          <button class="ctrl" data-cmd="nacist_parametry" data-val="PRESS">Načíst parametry</button>
-          <button class="ctrl" data-cmd="synchronizovat_cas" data-val="PRESS">Sync času</button>
-        </div>
+  <!-- Grey Rubberized Outer Bezel -->
+  <path d="M126 84 L694 84 C748 84 780 156 780 237 C780 318 748 390 694 390 L126 390 C72 390 40 318 40 237 C40 156 72 84 126 84 Z"
+        fill="url(#bezel-grad)" stroke="#242629" stroke-width="2"/>
+  <path d="M132 98 L688 98 C706 98 712 108 712 122 L712 352 C712 366 706 376 688 376 L132 376 C114 376 108 366 108 352 L108 122 C108 108 114 98 132 98 Z"
+        fill="url(#bezel-inner)" opacity="0.65"/>
+
+  <!-- 4 Matte Round Screw Caps -->
+  <circle cx="77" cy="147" r="14" fill="url(#cap-grad)" stroke="#2a2d31" stroke-width="1.5"/>
+  <circle cx="77" cy="327" r="14" fill="url(#cap-grad)" stroke="#2a2d31" stroke-width="1.5"/>
+  <circle cx="743" cy="147" r="14" fill="url(#cap-grad)" stroke="#2a2d31" stroke-width="1.5"/>
+  <circle cx="743" cy="327" r="14" fill="url(#cap-grad)" stroke="#2a2d31" stroke-width="1.5"/>
+
+  <!-- Inner Membrane Faceplate -->
+  <g clip-path="url(#face-clip)">
+    <!-- Off-white polycarbonate base -->
+    <rect x="132" y="102" width="556" height="270" fill="url(#face-white)"/>
+
+    <!-- Sweeping Kovarson red-orange left section -->
+    <path d="M132 102 L408 102 C376 178 376 296 402 372 L132 372 Z" fill="url(#face-red)"/>
+
+    <!-- Top-left white Kovarson brand arch -->
+    <path d="M132 102 L370 102 C345 142 290 158 228 152 C178 147 148 155 132 178 Z" fill="url(#face-white)"/>
+
+    <!-- KOVARSON Flame Logo + Wordmark -->
+    <g transform="translate(152, 110)">
+      <path d="M13 3 C18 9 18 17 12 24 C10 26 7 25 6 22 C4 16 7 10 13 3 Z" fill="#e13c22"/>
+      <path d="M12 10 C15 15 14 20 10 24 C8 21 9 16 12 10 Z" fill="#f7f5f0"/>
+      <path d="M18 11 C21 15 20 22 15 27 C13 24 14 19 18 11 Z" fill="#c62c17"/>
+      <text x="27" y="24" font-family="'Segoe UI', Arial, sans-serif" font-size="22" font-weight="800" fill="#dd3921" letter-spacing="0.4">KOVARSON</text>
+    </g>
+
+    <!-- Recessed decorative flame outline bottom-center of red zone -->
+    <path d="M352 308 C362 320 364 337 355 352 C350 347 352 337 348 331 C344 339 343 349 348 359 C334 351 331 332 341 317 C338 327 340 331 344 326 C346 319 349 313 352 308 Z"
+          fill="none" stroke="#a62011" stroke-width="2" opacity="0.65"/>
+
+    <!-- CE mark -->
+    <text x="150" y="362" font-family="Arial, sans-serif" font-size="14" font-weight="700" fill="#f7ece8" opacity="0.88">CE</text>
+
+    <!-- Status Indicator Stripes & Icons -->
+    <!-- Row 1: Feeder (podavac) -->
+    <g transform="translate(390, 128)">
+      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
+      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <path d="M-8 0 L8 0 M-6 -4 L6 -4 M-6 4 L6 4 M-4 -4 L-1 4 M1 -4 L4 4" stroke="#2c2f33" stroke-width="1.3" fill="none"/>
+      <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+    </g>
+
+    <!-- Row 2: Fan (ventilator) -->
+    <g transform="translate(390, 178)">
+      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
+      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <g fill="#2c2f33">
+        <circle cx="0" cy="0" r="2.2"/>
+        <path d="M0 -2 C2 -9 8 -8 6 -2 C4 0 2 -1 0 -2 Z"/>
+        <path d="M2 0 C9 2 8 8 2 6 C0 4 1 2 2 0 Z"/>
+        <path d="M0 2 C-2 9 -8 8 -6 2 C-4 0 -2 1 0 2 Z"/>
+        <path d="M-2 0 C-9 -2 -8 -8 -2 -6 C0 -4 -1 -2 -2 0 Z"/>
+      </g>
+      <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+    </g>
+
+    <!-- Row 3: Pumps bar (CH / Floor / DHW / Circ) -->
+    <g transform="translate(390, 229)">
+      <rect x="18" y="-8" width="168" height="16" rx="4" fill="#df4226"/>
+      <!-- Main pump icon -->
+      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <path d="M-6 0 A6 6 0 1 1 6 0 A6 6 0 1 1 -6 0 M0 -6 L5 0 L0 6 Z" fill="none" stroke="#2c2f33" stroke-width="1.4"/>
+
+      <!-- 1. CH Radiator Pump (cerpadlo) -->
+      <g transform="translate(52, 0)">
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
+        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-6 -5 L-6 5 M-3 -5 L-3 5 M0 -5 L0 5 M3 -5 L3 5 M6 -5 L6 5 M-7 -3 L7 -3 M-7 3 L7 3" stroke="#2c2f33" stroke-width="1.2"/>
+        <circle id="led-cerpadlo" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+      </g>
+      <!-- 2. Underfloor Pump (cerpadlo_podlahovky) -->
+      <g transform="translate(94, 0)">
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
+        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-7 5 L-7 -3 C-7 -6 -3 -6 -3 -3 L-3 3 C-3 6 1 6 1 3 L1 -3 C1 -6 5 -6 5 -3 L5 5" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
+        <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+      </g>
+      <!-- 3. DHW Faucet Pump (cerpadlo_tuv) -->
+      <g transform="translate(136, 0)">
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
+        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-6 -1 L2 -1 C4 -1 5 0 5 2 L5 4 M-1 -1 L-1 -5 M-4 -5 L2 -5 M5 7 C4 8 6 9 5 9" fill="none" stroke="#2c2f33" stroke-width="1.35" stroke-linecap="round"/>
+        <circle id="led-cerpadlo_tuv" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+      </g>
+      <!-- 4. Secondary Circulation Pump (cerpadlo_cirkulace) -->
+      <g transform="translate(178, 0)">
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
+        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-5 -2 A5.5 5.5 0 1 1 -1 5.5 M5 2 A5.5 5.5 0 1 1 1 -5.5" fill="none" stroke="#2c2f33" stroke-width="1.35"/>
+        <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+      </g>
+    </g>
+
+    <!-- Row 4: Room Thermostat (pokojovy_termostat) -->
+    <g transform="translate(390, 280)">
+      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
+      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <path d="M0 -7 C-1.8 -7 -2.5 -5.8 -2.5 -4 L-2.5 2 A4 4 0 1 0 2.5 2 L2.5 -4 C2.5 -5.8 1.8 -7 0 -7 Z" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
+      <circle cx="0" cy="4.2" r="2" fill="#2c2f33"/>
+      <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+    </g>
+
+    <!-- Row 5: Alarm (alarm / alarm_dioda) -->
+    <g transform="translate(390, 328)">
+      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
+      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <rect x="-1.4" y="-7.5" width="2.8" height="9" rx="1.2" fill="#2c2f33"/>
+      <circle cx="0" cy="5.5" r="1.7" fill="#2c2f33"/>
+      <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+    </g>
+
+    <!-- PANDA wordmark bottom center-right -->
+    <text x="415" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="22" font-weight="800" fill="#2a2d31" letter-spacing="0.8">PANDA</text>
+    <text x="498" y="352" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Microprocessor temperature</text>
+    <text x="498" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">controller</text>
+
+    <!-- Recessed 3-digit 7-segment LED temperature window -->
+    <g transform="translate(480, 126)">
+      <rect x="0" y="0" width="98" height="54" rx="5" fill="#1b1414" stroke="#5b5c5f" stroke-width="2.2"/>
+      <rect x="3" y="3" width="92" height="48" rx="3" fill="#241616"/>
+      <g id="seg-display" transform="translate(8, 8)"></g>
+      <rect x="3" y="3" width="92" height="48" rx="3" fill="url(#glass-sheen)" pointer-events="none"/>
+      <text x="103" y="21" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="800" fill="#2c2f33">°C</text>
+    </g>
+
+    <!-- Recessed 4-line STN LCD Display -->
+    <rect x="167" y="160" width="194" height="122" rx="7" fill="#3a332b" stroke="#222" stroke-width="2"/>
+    <foreignObject x="171" y="164" width="186" height="114">
+      <div xmlns="http://www.w3.org/1999/xhtml" id="lcd-screen" class="lcd-wrap offline">
+        <div class="lcd-line" id="lcd-0"></div>
+        <div class="lcd-line" id="lcd-1"></div>
+        <div class="lcd-line" id="lcd-2"></div>
+        <div class="lcd-line" id="lcd-3"></div>
       </div>
+    </foreignObject>
 
-      <div class="card">
-        <h2>Teploty a stav</h2>
-        <div class="temps-grid" id="temps-grid"></div>
-        <h2 style="margin-top:16px">Fyzická tlačítka panelu</h2>
-        <div class="btn-grid">
-          <button class="ctrl raw-btn" data-cmd="sipka_nahoru" data-val="PRESS">▲ Nahoru</button>
-          <button class="ctrl raw-btn" data-cmd="enter" data-val="PRESS">ENTER</button>
-          <button class="ctrl raw-btn" data-cmd="zmena_rezimu" data-val="PRESS">Režim</button>
-          <button class="ctrl raw-btn" data-cmd="sipka_dolu" data-val="PRESS">▼ Dolů</button>
-          <button class="ctrl raw-btn" data-cmd="zpet" data-val="PRESS">Zpět (Domů)</button>
-          <button class="ctrl raw-btn" data-cmd="zap_vyp" data-val="PRESS">Zap / Vyp</button>
-        </div>
-        <div class="hint" id="raw-hint"></div>
-      </div>
-    </div>
+    <!-- Tiny pointing hand icon near BACK button -->
+    <g transform="translate(592, 166)" fill="none" stroke="#2c2f33" stroke-width="1.2" opacity="0.72">
+      <circle cx="8" cy="8" r="7.5"/>
+      <path d="M5 10 L5 6 C5 5 6.5 5 6.5 6 L6.5 8 L10 8 C11 8 11 11 10 12 L7 12 Z"/>
+    </g>
 
-    <div class="card">
-      <h2>Parametry kotle z menu</h2>
-      <div class="hint" id="write-hint" style="margin:0 0 8px 0"></div>
-      <div style="overflow-x:auto">
-        <table class="params-table">
-          <thead>
-            <tr>
-              <th>Parametr</th>
-              <th>Aktuální hodnota</th>
-              <th>Úprava</th>
-            </tr>
-          </thead>
-          <tbody id="params-body"></tbody>
-        </table>
-      </div>
-    </div>
-  </div>
+    <!-- 6 Interactive Physical Membrane Buttons -->
+    <!-- 1. Power button (zap_vyp) -->
+    <g class="hw-btn" data-btn="zap_vyp" filter="url(#btn-shadow)">
+      <title>Zap / Vyp</title>
+      <circle cx="212" cy="316" r="24" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <circle cx="212" cy="316" r="20.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
+      <path d="M204 309.5 A10.5 10.5 0 1 0 220 309.5" fill="none" stroke="#202225" stroke-width="2.7" stroke-linecap="round"/>
+      <line x1="212" y1="303.5" x2="212" y2="315" stroke="#202225" stroke-width="2.7" stroke-linecap="round"/>
+    </g>
 
-  <div id="tab-diag" class="tab-pane">
-    <div class="card">
-      <h2>Statistiky RS485 a CRC-8</h2>
-      <div class="diag-stats" id="diag-stats"></div>
-      <div class="diag-toolbar">
-        <button class="ctrl" id="btn-copy-lcd">Kopírovat LCD log</button>
-        <a class="ctrl" style="text-decoration:none;display:inline-block" href="./api/diagnostics" download="kovarson-panda-diagnostics.json">Stáhnout diagnostiku (JSON)</a>
-        <span class="hint" style="margin:0">Tip: při zátopu otevři RUČNÍ OVLÁDÁNÍ na kotli a klikni na Kopírovat LCD log.</span>
-      </div>
-      <div class="diag-log" id="diag-log"></div>
-    </div>
-  </div>
+    <!-- 2. Mode / Gears button (zmena_rezimu) -->
+    <g class="hw-btn" data-btn="zmena_rezimu" filter="url(#btn-shadow)">
+      <title>Změna režimu</title>
+      <circle cx="294" cy="340" r="24" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <circle cx="294" cy="340" r="20.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
+      <!-- Gear 1 -->
+      <g transform="translate(287.5, 336)" stroke="#202225" fill="none">
+        <circle cx="0" cy="0" r="5" stroke-width="2.1"/>
+        <path d="M0 -8.5 V-6.2 M0 6.2 V8.5 M-8.5 0 H-6.2 M6.2 0 H8.5 M-6 -6 L-4.3 -4.3 M4.3 4.3 L6 6 M6 -6 L4.3 -4.3 M-4.3 4.3 L-6 6" stroke-width="2.1" stroke-linecap="round"/>
+      </g>
+      <!-- Gear 2 -->
+      <g transform="translate(300.5, 344.5)" stroke="#202225" fill="none">
+        <circle cx="0" cy="0" r="4.2" stroke-width="1.9"/>
+        <path d="M0 -7.2 V-5.2 M0 5.2 V7.2 M-7.2 0 H-5.2 M5.2 0 H7.2 M-5 -5 L-3.6 -3.6 M3.6 3.6 L5 5 M5 -5 L3.6 -3.6 M-3.6 3.6 L-5 5" stroke-width="1.8" stroke-linecap="round"/>
+      </g>
+    </g>
+
+    <!-- 3. Up Arrow (sipka_nahoru) -->
+    <g class="hw-btn" data-btn="sipka_nahoru" filter="url(#btn-shadow)">
+      <title>Šipka nahoru</title>
+      <path d="M636 112 C639 107 645 107 648 112 L671 151 C674 156 670 161 664 161 L620 161 C614 161 610 156 613 151 Z"
+            fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <path d="M642 126 L657 151 L627 151 Z" fill="#e13c22" stroke="#9e1e10" stroke-width="1"/>
+    </g>
+
+    <!-- 4. BACK button (zpet) -->
+    <g class="hw-btn" data-btn="zpet" filter="url(#btn-shadow)">
+      <title>Zpět (Domů)</title>
+      <circle cx="642" cy="202" r="26" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <circle cx="642" cy="202" r="22.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
+      <text x="642" y="198" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="800" fill="#202225">BACK</text>
+      <path d="M655 208 L630 208 M630 208 L636 203.5 M630 208 L636 212.5" stroke="#202225" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </g>
+
+    <!-- 5. OK button (enter) -->
+    <g class="hw-btn" data-btn="enter" filter="url(#btn-shadow)">
+      <title>OK (ENTER)</title>
+      <circle cx="642" cy="268" r="26" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <circle cx="642" cy="268" r="22.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
+      <text x="642" y="275.5" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="21" font-weight="800" fill="#202225">OK</text>
+    </g>
+
+    <!-- 6. Down Arrow (sipka_dolu) -->
+    <g class="hw-btn" data-btn="sipka_dolu" filter="url(#btn-shadow)">
+      <title>Šipka dolů</title>
+      <path d="M620 307 L664 307 C670 307 674 312 671 317 L648 356 C645 361 639 361 636 356 L613 317 C610 312 614 307 620 307 Z"
+            fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
+      <path d="M642 342 L627 317 L657 317 Z" fill="#e13c22" stroke="#9e1e10" stroke-width="1"/>
+    </g>
+
+    <!-- Subtle top-to-bottom membrane sheen -->
+    <rect x="132" y="102" width="556" height="270" fill="url(#glass-sheen)" pointer-events="none"/>
+  </g>
+</svg>
 </div>
-<div class="toast" id="toast"></div>
+<div id="toast" class="toast"></div>
+<a class="diag-peek" href="./api/diagnostics" download="kovarson-panda-diagnostics.json">JSON</a>
 
 <script>
 (function() {
-  const LED_KEYS = [
-    ["podavac", false],
-    ["ventilator", false],
-    ["cerpadlo", false],
-    ["cerpadlo_tuv", false],
-    ["cerpadlo_podlahovky", false],
-    ["cerpadlo_cirkulace", false],
-    ["pokojovy_termostat", false],
-    ["alarm_dioda", true],
-  ];
-  const MODE_CODES = ["NOR", "D/N", "EKO", "KAL", "TERM"];
-  const TEMP_KEYS = [
-    ["teplota_kotle", "°C"],
-    ["zadana_teplota", "°C"],
-    ["teplota_tuv", "°C"],
-    ["teplota_podavace", "°C"],
-    ["teplota_cirkulace", "°C"],
-    ["teplota_podlahovky", "°C"],
-    ["stav_kotle", ""],
-    ["rezim", ""],
-    ["cas_kotle", ""],
-    ["alarm_typ", ""],
-  ];
+  const SEG_MAP = {
+    "0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc",
+    "5": "afgcd", "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg",
+    "-": "g", " ": ""
+  };
+  const SEG_POLYS = {
+    a: "4,0 18,0 15,3.4 7,3.4",
+    b: "18.5,1 21,3.5 19.6,16 17,17.2 15.2,15 16.4,4.2",
+    c: "17.2,19 19.2,20.4 17.8,33.2 15,35.6 13.4,32.6 14.6,21.2",
+    d: "3.2,33 14.6,33 13.8,36.5 1.8,36.5",
+    e: "2.4,19.4 4.8,21.2 3.6,32.4 0.8,34.4 0.2,32.6 1.6,20.6",
+    f: "3.6,1.2 6.4,4.2 5.2,15.2 2.4,17.2 0.8,15.6 2.2,3.4",
+    g: "3.6,16.8 15.4,16.8 16.8,18.4 15,20 3.2,20 1.8,18.4"
+  };
 
-  let latestState = null;
-  let toastTimer = null;
-  let paramsBuiltForWrite = null;
-
-  function showToast(msg, isErr) {
-    const el = document.getElementById("toast");
-    el.textContent = msg;
-    el.className = "toast show" + (isErr ? " err" : "");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.className = "toast"; }, 3500);
+  function buildSevenSeg() {
+    const NS = "http://www.w3.org/2000/svg";
+    const root = document.getElementById("seg-display");
+    for (let i = 0; i < 3; i++) {
+      const g = document.createElementNS(NS, "g");
+      g.setAttribute("transform", `translate(${i * 29}, 0)`);
+      g.id = `digit-${i}`;
+      for (const [seg, pts] of Object.entries(SEG_POLYS)) {
+        const p = document.createElementNS(NS, "polygon");
+        p.setAttribute("points", pts);
+        p.setAttribute("class", "seg-off");
+        p.dataset.seg = seg;
+        g.appendChild(p);
+      }
+      if (i < 2) {
+        const dp = document.createElementNS(NS, "circle");
+        dp.setAttribute("cx", "22.2");
+        dp.setAttribute("cy", "34.6");
+        dp.setAttribute("r", "2.1");
+        dp.setAttribute("class", "seg-off");
+        dp.id = `dp-${i}`;
+        g.appendChild(dp);
+      }
+      root.appendChild(g);
+    }
   }
 
-  async function sendCommand(action, value) {
+  function renderSevenSeg(tempVal, online) {
+    let chars = ["-", "-", "-"];
+    let dpIndex = -1;
+    if (online && tempVal !== undefined && tempVal !== null && tempVal !== "") {
+      const num = Number(tempVal);
+      if (Number.isFinite(num)) {
+        const clamped = Math.max(-9.9, Math.min(999, num));
+        if (clamped >= 100 || clamped <= -10) {
+          chars = String(Math.round(clamped)).padStart(3, " ").slice(-3).split("");
+        } else {
+          const s = clamped.toFixed(1);
+          const parts = s.split(".");
+          const intPart = parts[0].padStart(2, " ").slice(-2);
+          chars = [intPart[0], intPart[1], parts[1][0]];
+          dpIndex = 1;
+        }
+      }
+    }
+    for (let i = 0; i < 3; i++) {
+      const active = SEG_MAP[chars[i]] || "";
+      const g = document.getElementById(`digit-${i}`);
+      g.querySelectorAll("polygon").forEach(p => {
+        p.setAttribute("class", active.includes(p.dataset.seg) ? "seg-on" : "seg-off");
+      });
+    }
+    for (let i = 0; i < 2; i++) {
+      const dp = document.getElementById(`dp-${i}`);
+      if (dp) dp.setAttribute("class", i === dpIndex ? "seg-on" : "seg-off");
+    }
+  }
+
+  const LED_IDS = [
+    "podavac",
+    "ventilator",
+    "cerpadlo",
+    "cerpadlo_podlahovky",
+    "cerpadlo_tuv",
+    "cerpadlo_cirkulace",
+    "pokojovy_termostat",
+    "alarm"
+  ];
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById("toast");
+    el.textContent = msg;
+    el.className = "toast show";
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = "toast"; }, 3000);
+  }
+
+  function render(state) {
+    const vals = state.values || {};
+    const cfg = state.config || {};
+    const online = !!state.rs485_online;
+    const isAlarm = vals.alarm === "ON" || vals.alarm_dioda === "ON";
+
+    // LCD Display
+    const lcd = document.getElementById("lcd-screen");
+    let cls = "lcd-wrap";
+    if (!online) cls += " offline";
+    else if (isAlarm) cls += " alarm";
+    else if (state.edit_mode) cls += " edit";
+    lcd.className = cls;
+
+    const lines = state.lcd_lines || ["", "", "", ""];
+    for (let i = 0; i < 4; i++) {
+      document.getElementById(`lcd-${i}`).textContent = lines[i] || "";
+    }
+
+    // 7-segment boiler temperature
+    renderSevenSeg(vals.teplota_kotle, online);
+
+    // 8 Status LEDs
+    for (const key of LED_IDS) {
+      const el = document.getElementById(`led-${key}`);
+      if (!el) continue;
+      const isOn = online && (key === "alarm" ? isAlarm : vals[key] === "ON");
+      el.setAttribute("fill", isOn ? "url(#led-on-red)" : "url(#led-off-grad)");
+      el.setAttribute("class", isOn ? "led-dome on" : "led-dome");
+    }
+
+    // Tactile button cursor hint
+    const allowRaw = !!cfg.allow_raw_buttons;
+    document.querySelectorAll(".hw-btn").forEach(btn => {
+      btn.classList.toggle("locked", !allowRaw);
+    });
+  }
+
+  async function sendButton(btnName) {
     try {
       const resp = await fetch("./api/command", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, value }),
+        body: JSON.stringify({ action: btnName, value: "PRESS" }),
       });
-      const data = await resp.json().catch(() => ({ ok: resp.ok, message: resp.statusText }));
-      showToast(data.message || (data.ok ? "Odesláno" : "Chyba"), !resp.ok);
+      if (!resp.ok) {
+        const data = await resp.json().catch(() => ({ message: resp.statusText }));
+        showToast(data.message || "Tlačítko není povoleno.");
+      }
     } catch (e) {
-      showToast("Chyba komunikace s doplňkem: " + e.message, true);
+      showToast("Chyba spojení s doplňkem.");
     }
   }
 
-  function setBadge(id, text, cls) {
-    const el = document.getElementById(id);
-    el.textContent = text;
-    el.className = "badge" + (cls ? " " + cls : "");
-  }
-
-  function render(state) {
-    latestState = state;
-    const vals = state.values || {};
-    const cfg = state.config || {};
-    const labels = state.labels || {};
-    const sensorLabels = labels.sensors || {};
-    const binLabels = labels.binary_sensors || {};
-    const modeNames = labels.mode_names || {};
-
-    if (cfg.version) {
-      document.getElementById("b-version").textContent = "v" + cfg.version;
-    }
-    setBadge("b-rs485", "RS485: " + (state.rs485_online ? "online" : "offline"), state.rs485_online ? "ok" : "bad");
-    setBadge("b-mqtt", "MQTT: " + (state.mqtt_online ? "online" : "offline"), state.mqtt_online ? "ok" : "bad");
-    const stats = state.rs485_stats || {};
-    const q = typeof stats.quality_pct === "number" ? stats.quality_pct.toFixed(1) + "%" : "—";
-    setBadge("b-crc", "CRC: " + q, stats.frames_total > 0 ? (stats.quality_pct >= 98 ? "ok" : "warn") : "");
-    const op = state.operation || {};
-    setBadge("b-op", op.label || "Nečinný", op.state && op.state !== "idle" ? "warn" : "");
-
-    // LCD
-    const lcd = document.getElementById("lcd-screen");
-    const lines = (state.lcd_lines || ["", "", "", ""]).map(l => l || "");
-    lcd.textContent = lines.some(Boolean) ? lines.join("\n") : "(čekám na rámce RS485)";
-    lcd.className = "lcd" + (vals.alarm === "ON" ? " alarm" : "");
-
-    // LEDs
-    const ledsGrid = document.getElementById("leds-grid");
-    ledsGrid.textContent = "";
-    for (const [k, isAlarm] of LED_KEYS) {
-      const on = vals[k] === "ON";
-      const item = document.createElement("div");
-      item.className = "led-item" + (on ? " on" : "") + (isAlarm ? " alarm-led" : "");
-      const dot = document.createElement("span");
-      dot.className = "led-dot";
-      const lbl = document.createElement("span");
-      lbl.textContent = binLabels[k] || k;
-      item.appendChild(dot);
-      item.appendChild(lbl);
-      ledsGrid.appendChild(item);
-    }
-
-    // Modes
-    const modesRow = document.getElementById("modes-row");
-    if (!modesRow.dataset.built) {
-      modesRow.dataset.built = "1";
-      for (const code of MODE_CODES) {
-        const b = document.createElement("button");
-        b.className = "ctrl";
-        b.textContent = modeNames[code] || code;
-        b.addEventListener("click", () => sendCommand("preset_mode", code));
-        modesRow.appendChild(b);
-      }
-    }
-
-    // Raw buttons toggle
-    const allowRaw = !!cfg.allow_raw_buttons;
-    document.querySelectorAll(".raw-btn").forEach(btn => { btn.disabled = !allowRaw; });
-    document.getElementById("raw-hint").textContent = allowRaw
-      ? "Přímá tlačítka jsou povolena (allow_raw_buttons: true)."
-      : "Přímá tlačítka jsou vypnuta pro bezpečnost. Zapněte allow_raw_buttons v konfiguraci doplňku.";
-
-    // Temps
-    const tempsGrid = document.getElementById("temps-grid");
-    tempsGrid.textContent = "";
-    for (const [k, unit] of TEMP_KEYS) {
-      const box = document.createElement("div");
-      box.className = "temp-box";
-      const l = document.createElement("div");
-      l.className = "temp-label";
-      l.textContent = (k === "teplota_tuv" && cfg.tuv_label) ? cfg.tuv_label : (sensorLabels[k] || k);
-      const v = document.createElement("div");
-      v.className = "temp-val";
-      const raw = vals[k];
-      v.textContent = (raw === undefined || raw === null || raw === "") ? "—" : (unit ? `${raw} ${unit}` : String(raw));
-      box.appendChild(l);
-      box.appendChild(v);
-      tempsGrid.appendChild(box);
-    }
-
-    // Parameters table
-    const allowWrite = !!cfg.allow_parameter_write;
-    document.getElementById("write-hint").textContent = allowWrite
-      ? "Zápis parametrů je povolen (allow_parameter_write: true). Každý krok je ověřován přímo na LCD displeji."
-      : "Zápis parametrů je pouze pro čtení (allow_parameter_write: false).";
-    const specs = state.param_specs || {};
-    const tbody = document.getElementById("params-body");
-    if (paramsBuiltForWrite !== allowWrite) {
-      tbody.textContent = "";
-      paramsBuiltForWrite = allowWrite;
-      for (const [pkey, spec] of Object.entries(specs)) {
-        const tr = document.createElement("tr");
-        const tdName = document.createElement("td");
-        tdName.textContent = sensorLabels[pkey] || pkey;
-        const tdVal = document.createElement("td");
-        tdVal.id = "pval-" + pkey;
-        tdVal.textContent = "—";
-        const tdEdit = document.createElement("td");
-        if (allowWrite) {
-          const wrap = document.createElement("div");
-          wrap.className = "param-edit";
-          const inp = document.createElement("input");
-          inp.type = "number";
-          inp.min = spec.min;
-          inp.max = spec.max;
-          inp.step = spec.step;
-          inp.id = "pinp-" + pkey;
-          const bSet = document.createElement("button");
-          bSet.className = "ctrl";
-          bSet.textContent = "Uložit";
-          bSet.addEventListener("click", () => {
-            if (inp.value !== "") sendCommand("set_" + pkey, inp.value);
-          });
-          wrap.appendChild(inp);
-          wrap.appendChild(bSet);
-          if (spec.allow_off) {
-            const bOff = document.createElement("button");
-            bOff.className = "ctrl";
-            bOff.textContent = labels.off_label || "VYP";
-            bOff.addEventListener("click", () => sendCommand("set_" + pkey, "OFF"));
-            wrap.appendChild(bOff);
-          }
-          tdEdit.appendChild(wrap);
-        } else {
-          tdEdit.textContent = "—";
-        }
-        tr.appendChild(tdName);
-        tr.appendChild(tdVal);
-        tr.appendChild(tdEdit);
-        tbody.appendChild(tr);
-      }
-    }
-    for (const [pkey, spec] of Object.entries(specs)) {
-      const tdVal = document.getElementById("pval-" + pkey);
-      if (!tdVal) continue;
-      const raw = vals[pkey];
-      if (raw === undefined || raw === null || raw === "") {
-        tdVal.textContent = "—";
-      } else if (raw === "None") {
-        tdVal.textContent = labels.off_label || "VYP";
-      } else {
-        tdVal.textContent = spec.unit && !String(raw).includes(spec.unit) ? `${raw} ${spec.unit}` : String(raw);
-      }
-    }
-
-    // Diagnostics stats
-    const ds = document.getElementById("diag-stats");
-    ds.textContent = "";
-    const statItems = [
-      ["Kvalita CRC-8", q],
-      ["Rámce celkem", stats.frames_total ?? 0],
-      ["CRC OK", stats.frames_crc_ok ?? 0],
-      ["CRC chyby", stats.frames_crc_err ?? 0],
-      ["TX pakety", stats.tx_packets_sent ?? 0],
-      ["TX stale skipy", stats.tx_stale_skips ?? 0],
-      ["Reconnecty", stats.serial_reconnects ?? 0],
-      ["Připojení", cfg.connection || "—"],
-      ["Status bajt", typeof state.status_byte === "number" ? "0x" + state.status_byte.toString(16).padStart(2, "0") : "—"],
-      ["Hlavní obrazovka", state.is_main_screen ? "ANO" : "NE"],
-    ];
-    for (const [k, v] of statItems) {
-      const box = document.createElement("div");
-      box.className = "temp-box";
-      const l = document.createElement("div");
-      l.className = "temp-label";
-      l.textContent = k;
-      const val = document.createElement("div");
-      val.style.fontWeight = "700";
-      val.textContent = String(v);
-      box.appendChild(l);
-      box.appendChild(val);
-      ds.appendChild(box);
-    }
-
-    // Diagnostics log
-    const logEl = document.getElementById("diag-log");
-    logEl.textContent = "";
-    const entries = (state.diag_log || []).slice().reverse();
-    for (const e of entries) {
-      const row = document.createElement("div");
-      row.className = "diag-line diag-kind-" + (e.kind || "INFO");
-      row.textContent = `[${e.ts || ""}] [${e.kind || "INFO"}] ${e.message || ""}`;
-      logEl.appendChild(row);
-    }
-  }
-
-  // Tab switching
-  document.querySelectorAll(".tab-btn").forEach(btn => {
-    btn.addEventListener("click", () => {
-      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-      document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
-      btn.classList.add("active");
-      document.getElementById("tab-" + btn.dataset.tab).classList.add("active");
-    });
+  buildSevenSeg();
+  document.querySelectorAll(".hw-btn").forEach(btn => {
+    btn.addEventListener("click", () => sendButton(btn.dataset.btn));
   });
 
-  // Fixed button handlers
-  document.getElementById("btn-power-on").addEventListener("click", () => sendCommand("climate_mode", "heat"));
-  document.getElementById("btn-power-off").addEventListener("click", () => sendCommand("climate_mode", "off"));
-  document.querySelectorAll("[data-cmd]").forEach(btn => {
-    btn.addEventListener("click", () => sendCommand(btn.dataset.cmd, btn.dataset.val));
-  });
-
-  document.getElementById("btn-copy-lcd").addEventListener("click", async () => {
-    const entries = ((latestState && latestState.diag_log) || [])
-      .filter(e => e.kind === "LCD" || e.kind === "STATUS" || e.kind === "OP")
-      .map(e => `[${e.ts}] [${e.kind}] ${e.message}`)
-      .join("\n");
-    const text = entries || "(žádné LCD záznamy)";
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast("LCD log zkopírován do schránky.");
-    } catch (_) {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      showToast("LCD log zkopírován do schránky.");
-    }
-  });
-
-  // Initial load + SSE stream
   fetch("./api/state").then(r => r.json()).then(render).catch(() => {});
   if (window.EventSource) {
     const es = new EventSource("./api/events");
     es.onmessage = (ev) => {
-      try {
-        render(JSON.parse(ev.data));
-      } catch (_) {}
+      try { render(JSON.parse(ev.data)); } catch (_) {}
     };
   }
 })();
