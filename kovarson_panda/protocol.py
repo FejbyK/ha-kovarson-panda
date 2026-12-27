@@ -124,6 +124,8 @@ class Rs485Diagnostics:
         self.frames_crc_ok = 0
         self.frames_crc_err = 0
         self.serial_reconnects = 0
+        self.tx_packets_sent = 0
+        self.tx_stale_skips = 0
 
     def record_frame(self, crc_ok: bool) -> None:
         ok = bool(crc_ok)
@@ -136,6 +138,12 @@ class Rs485Diagnostics:
 
     def record_reconnect(self) -> None:
         self.serial_reconnects += 1
+
+    def record_tx(self) -> None:
+        self.tx_packets_sent += 1
+
+    def record_tx_stale_skip(self) -> None:
+        self.tx_stale_skips += 1
 
     def quality_pct(self) -> float:
         if not self._window:
@@ -150,6 +158,8 @@ class Rs485Diagnostics:
             "frames_crc_ok": self.frames_crc_ok,
             "frames_crc_err": self.frames_crc_err,
             "serial_reconnects": self.serial_reconnects,
+            "tx_packets_sent": self.tx_packets_sent,
+            "tx_stale_skips": self.tx_stale_skips,
             "strict_crc": bool(strict_crc),
             "connection": str(connection),
         }

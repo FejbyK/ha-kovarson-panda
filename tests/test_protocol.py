@@ -110,6 +110,9 @@ class TestProtocol(unittest.TestCase):
         for ok in (True, True, False, True, True):
             diag.record_frame(ok)
         diag.record_reconnect()
+        diag.record_tx()
+        diag.record_tx()
+        diag.record_tx_stale_skip()
         # Rolling window of last 4: [True, False, True, True] -> 75.0%
         self.assertEqual(diag.quality_pct(), 75.0)
         attrs = diag.to_attributes(strict_crc=False, connection="/dev/ttyUSB0")
@@ -117,6 +120,8 @@ class TestProtocol(unittest.TestCase):
         self.assertEqual(attrs["frames_crc_ok"], 4)
         self.assertEqual(attrs["frames_crc_err"], 1)
         self.assertEqual(attrs["serial_reconnects"], 1)
+        self.assertEqual(attrs["tx_packets_sent"], 2)
+        self.assertEqual(attrs["tx_stale_skips"], 1)
         self.assertEqual(attrs["window_size"], 4)
         self.assertFalse(attrs["strict_crc"])
         self.assertEqual(attrs["connection"], "/dev/ttyUSB0")

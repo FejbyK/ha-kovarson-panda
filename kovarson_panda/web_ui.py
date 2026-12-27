@@ -48,6 +48,8 @@ class WebUIState:
             "frames_crc_ok": 0,
             "frames_crc_err": 0,
             "serial_reconnects": 0,
+            "tx_packets_sent": 0,
+            "tx_stale_skips": 0,
             "strict_crc": False,
             "connection": "",
         }
@@ -82,6 +84,19 @@ class WebUIState:
             entry.update(extra)
         with self._cond:
             self.diag_log.append(entry)
+            self.seq += 1
+            self._cond.notify_all()
+
+    def set_operation_update(self, op_info: dict, diag_message: str | None = None) -> None:
+        """Atomically update operation info and optionally append an [OP] diag line in one wakeup."""
+        with self._cond:
+            self.operation = dict(op_info)
+            if diag_message:
+                self.diag_log.append({
+                    "ts": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "kind": "OP",
+                    "message": str(diag_message),
+                })
             self.seq += 1
             self._cond.notify_all()
 
@@ -741,6 +756,8 @@ button.ctrl.danger { border-color: #c92a2a; background: rgba(224,49,49,0.2); }
       ["Rámce celkem", stats.frames_total ?? 0],
       ["CRC OK", stats.frames_crc_ok ?? 0],
       ["CRC chyby", stats.frames_crc_err ?? 0],
+      ["TX pakety", stats.tx_packets_sent ?? 0],
+      ["TX stale skipy", stats.tx_stale_skips ?? 0],
       ["Reconnecty", stats.serial_reconnects ?? 0],
       ["Připojení", cfg.connection || "—"],
       ["Status bajt", typeof state.status_byte === "number" ? "0x" + state.status_byte.toString(16).padStart(2, "0") : "—"],

@@ -53,8 +53,18 @@ class TestWebUI(unittest.TestCase):
         self.assertNotIn("mqtt_pass", export["config"])
         self.assertEqual(export["values"]["teplota_kotle"], 61.5)
 
+        seq_before = state.get_snapshot()["seq"]
+        state.set_operation_update(
+            {"state": "button_press", "label": "Stisk tlačítka", "detail": "sipka_nahoru", "last_result": ""},
+            diag_message="Stisk tlačítka – sipka_nahoru",
+        )
+        after_op = state.get_snapshot()
+        self.assertEqual(after_op["seq"], seq_before + 1)
+        self.assertEqual(after_op["operation"]["detail"], "sipka_nahoru")
+        self.assertEqual(after_op["diag_log"][-1]["kind"], "OP")
+
         state.notify_shutdown()
-        _, next_snap = state.wait_for_update(snap["seq"], timeout=0.2)
+        _, next_snap = state.wait_for_update(after_op["seq"], timeout=0.2)
         self.assertIsNone(next_snap)
 
     def _start_server(self, cfg_overrides=None, allowed_ips=None):

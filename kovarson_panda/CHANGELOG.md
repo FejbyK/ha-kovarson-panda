@@ -1,3 +1,11 @@
+## 1.12.1
+
+- Opraveno občasné vynechávání tlačítek na sběrnici RS485:
+  - Vyjmuto zpracování fronty příkazů, MQTT publikace, `print()` i zámky `WebUIState` z kritického vysílacího okna `line_id == tx_line_id` (odeslání stisku i uvolnění nyní proběhne okamžitě po příchozím paketu bez zbytečného zpoždění).
+  - Přidána ochrana proti pozdnímu vysílání ze zpožděného rámce v RX bufferu (`ser.in_waiting` + čítače `tx_packets_sent` a `tx_stale_skips` v diagnostice `rs485_kvalita`).
+  - Přidána krátká prodleva `0,25 s` po uvolnění samostatného tlačítka (`SINGLE_COOLDOWN`) pro spolehlivé rozpoznání opakovaných stisků kotlem.
+  - Přidán throttling vedlejších kontrol v hlavní smyčce (neprovádějí se uprostřed přijímání bajtů rámce), atomická aktualizace operací ve Web UI (`set_operation_update`), vynechání interních `*_attributes` klíčů z `WebUIState.values` a kratší serial timeout (`0,2 s`).
+
 ## 1.12.0
 
 - Přidáno vestavěné **webové rozhraní přes Home Assistant Ingress** (`enable_web_ui: true`, port `8099`): živý 4řádkový LCD displej, 8 LED kontrolek, rychlé bezpečné ovládání, parametry kotle i záložka **Diagnostika RS485** s tlačítky **Kopírovat LCD log** a **Stáhnout diagnostiku (JSON)** (nulové nové závislosti, omezení přístupu jen na HA Ingress proxy `172.30.32.2` / `localhost`).

@@ -58,7 +58,7 @@ from state_machine import ParameterWriteController, PresetModeController, TimeSy
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.12.0"
+ADDON_VERSION = "1.12.1"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -68,6 +68,8 @@ HA_STATUS_TOPIC = f"{DISCOVERY_PREFIX}/status"
 CMD_QUEUE_MAXSIZE = 16
 MAX_CMD_PAYLOAD_BYTES = 64
 POWER_COOLDOWN_SECONDS = 5.0
+SINGLE_RELEASE_COOLDOWN_SECONDS = 0.25
+MAX_TX_STALE_SKIPS = 3
 MACRO_DEBOUNCE_SECONDS = 2.0
 RS485_OFFLINE_TIMEOUT = 60.0
 AUTO_TIME_SYNC_CONFIRM_SECONDS = 65.0
@@ -203,8 +205,8 @@ def validate_tuv_sensor_name(name: str) -> str:
 def open_serial_connection(cfg: dict):
     """Otevře buď síťový převodník (serial_url), nebo lokální sériový port (serial_port)."""
     if cfg.get("serial_url"):
-        return serial.serial_for_url(cfg["serial_url"], baudrate=cfg["baud_rate"], timeout=1)
-    return serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=1)
+        return serial.serial_for_url(cfg["serial_url"], baudrate=cfg["baud_rate"], timeout=0.2)
+    return serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=0.2)
 
 
 def load_config(options_path: str = OPTIONS_PATH) -> dict:
@@ -1094,6 +1096,10 @@ def main() -> int:
     last_op_result = ""
     last_rs485_stats_publish = 0.0
     last_web_mqtt_online: bool | None = None
+    tx_stale_skip_streak = 0
+    next_housekeeping_at = 0.0
+    last_time_sync_check_at = 0.0
+    single_done_msg = ""
 
     preset_ctrl = PresetModeController()
     param_write_ctrl = ParameterWriteController()
@@ -1144,7 +1150,8 @@ def main() -> int:
         if value is not None and last_published.get(key) != value:
             client.publish(f"{base_topic}/{key}", str(value), retain=True)
             last_published[key] = value
-            web_state.set_value(key, value)
+            if not key.endswith("_attributes"):
+                web_state.set_value(key, value)
             print(f"[MQTT] {key} = {value}")
 
     def send_confirmed(key: str, value) -> bool:
@@ -1201,11 +1208,11 @@ def main() -> int:
         }
         send("stav_operace", label)
         send("stav_operace_attributes", json.dumps(op_info, ensure_ascii=False))
-        web_state.update(operation=op_info)
+        diag_msg = None
         if state_code != last_op_state or last_result is not None:
-            msg = f"{label}" + (f" – {detail}" if detail else "") + (f" | {last_result}" if last_result else "")
-            web_state.append_diag("OP", msg)
+            diag_msg = f"{label}" + (f" – {detail}" if detail else "") + (f" | {last_result}" if last_result else "")
             last_op_state = state_code
+        web_state.set_operation_update(op_info, diag_message=diag_msg)
 
     def publish_rs485_stats(force: bool = False) -> None:
         nonlocal last_rs485_stats_publish
@@ -1223,6 +1230,162 @@ def main() -> int:
         ser.write(packet)
         ser.flush()
         button_pressed = is_button_press
+        rs485_diag.record_tx()
+
+    def is_tx_nav_state() -> bool:
+        if nav_state in (
+            "SEND_SINGLE", "RELEASE_SINGLE",
+            "SEND_HOME_START", "RELEASE_HOME_START",
+            "SEND_UP", "RELEASE_UP",
+            "SEND_HOME_END", "RELEASE_HOME_END",
+            "PARAMS_SEND_HOME_START", "PARAMS_RELEASE_HOME_START",
+            "PARAMS_SEND_DOWN", "PARAMS_RELEASE_DOWN",
+        ):
+            return True
+        if nav_state == "PRESET_MODE":
+            return "SEND" in preset_ctrl.state or "RELEASE" in preset_ctrl.state
+        if nav_state == "PARAM_WRITE":
+            return "SEND" in param_write_ctrl.state or "RELEASE" in param_write_ctrl.state
+        if nav_state == "TIME_SYNC":
+            return "SEND" in time_sync_ctrl.state or "RELEASE" in time_sync_ctrl.state
+        return False
+
+    def dequeue_next_command() -> None:
+        nonlocal nav_state, active_btn, press_count, power_cooldown_until
+        nonlocal pending_climate_mode, suppress_lcd_preview, next_auto_refresh
+        nonlocal params_step, params_same_count, params_last_snapshot
+        nonlocal next_auto_time_sync_allowed
+
+        if nav_state != "IDLE":
+            return
+
+        if not cmd_queue.empty():
+            action, arg = cmd_queue.get_nowait()
+            if action == "climate_mode":
+                pending_climate_mode = arg
+            elif action == "preset_mode":
+                if preset_ctrl.start(arg, is_main_screen, last_published.get("rezim_kod")):
+                    print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                    nav_state = "PRESET_MODE"
+                    set_operation("switching_mode", detail=str(arg))
+                else:
+                    print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                    set_operation("idle", last_result=preset_ctrl.last_message)
+            elif action == "water_heater_on":
+                if last_published.get("water_heater_mode") == "eco":
+                    msg = "Bojler TUV je už aktivní (eco), přeskakuji."
+                    print(f"[RS485] {msg}")
+                    set_operation("idle", last_result=msg)
+                elif last_published.get("alarm") == "ON":
+                    msg = "Zapnutí bojleru TUV zamítnuto (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_param_state("teplota_vypnuti_cerpadla_tuv")
+                    set_operation("idle", last_result=msg)
+                elif param_write_ctrl.start(
+                    "teplota_vypnuti_cerpadla_tuv",
+                    last_numeric_tuv_target,
+                    is_main_screen,
+                ):
+                    print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
+                    nav_state = "PARAM_WRITE"
+                    set_operation(
+                        "writing_param",
+                        detail=f"teplota_vypnuti_cerpadla_tuv={last_numeric_tuv_target}",
+                    )
+                else:
+                    print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
+                    republish_param_state("teplota_vypnuti_cerpadla_tuv")
+                    set_operation("idle", last_result=param_write_ctrl.last_message)
+            elif action == "set_param":
+                param_key, target_val = arg
+                if last_published.get("alarm") == "ON":
+                    msg = f"Zápis parametru '{param_key}' zamítnut (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_param_state(param_key)
+                    set_operation("idle", last_result=msg)
+                elif param_write_ctrl.start(param_key, target_val, is_main_screen):
+                    print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                    nav_state = "PARAM_WRITE"
+                    t_lbl = "VYP" if (target_val == 0 and WRITABLE_PARAMETERS[param_key].allow_off) else target_val
+                    set_operation("writing_param", detail=f"{param_key}={t_lbl}")
+                else:
+                    print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                    republish_param_state(param_key)
+                    set_operation("idle", last_result=param_write_ctrl.last_message)
+            elif action == "synchronizovat_cas":
+                if last_published.get("alarm") == "ON":
+                    msg = "Synchronizace času zamítnuta (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    if arg == "auto":
+                        next_auto_time_sync_allowed = time.monotonic() + AUTO_TIME_SYNC_RETRY_COOLDOWN
+                    set_operation("idle", last_result=msg)
+                elif time_sync_ctrl.start(is_main_screen):
+                    print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                    suppress_lcd_preview = (arg == "auto")
+                    nav_state = "TIME_SYNC"
+                    set_operation("syncing_time", detail="auto" if arg == "auto" else "manual")
+            elif action == "nacist_teploty":
+                seen_temps.clear()
+                press_count = 0
+                suppress_lcd_preview = (arg == "auto")
+                if refresh_interval > 0:
+                    next_auto_refresh = time.monotonic() + refresh_interval
+                if is_main_screen:
+                    nav_state = "SEND_UP"
+                    set_operation("reading_temps", detail="auto" if arg == "auto" else "manual")
+                elif arg != "auto":
+                    nav_state = "SEND_HOME_START"
+                    set_operation("reading_temps", detail="manual")
+                else:
+                    suppress_lcd_preview = False
+            elif action == "nacist_parametry":
+                print("[RS485] Makro: spouštím načítání parametrů kotle...")
+                seen_temps.clear()
+                params_step = 0
+                params_same_count = 0
+                params_last_snapshot = None
+                press_count = 0
+                suppress_lcd_preview = (arg == "auto")
+                set_operation("reading_params", detail="auto" if arg == "auto" else "manual")
+                if is_main_screen:
+                    nav_state = "PARAMS_SEND_DOWN"
+                else:
+                    nav_state = "PARAMS_SEND_HOME_START"
+            elif action in active_buttons:
+                if action == "zap_vyp":
+                    if time.monotonic() < power_cooldown_until:
+                        print("[RS485] Ochranná prodleva vypínače aktivní, přeskakuji stisk.")
+                    else:
+                        active_btn = (tr["buttons"][action], active_buttons[action][1])
+                        press_count = 0
+                        power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
+                        nav_state = "SEND_SINGLE"
+                        set_operation("button_press", detail=action)
+                else:
+                    active_btn = (tr["buttons"][action], active_buttons[action][1])
+                    press_count = 0
+                    nav_state = "SEND_SINGLE"
+                    set_operation("button_press", detail=action)
+
+        if nav_state == "IDLE" and pending_climate_mode is not None and time.monotonic() >= power_cooldown_until:
+            current_state = last_published.get("kotel_zapnuty")
+            if current_state is None or not is_main_screen:
+                print(
+                    "[RS485] Climate: stav kotle není potvrzen na hlavní obrazovce, "
+                    "přeskakuji bezpečně přepnutí."
+                )
+            else:
+                current_on = current_state == "ON"
+                want_on = pending_climate_mode == "heat"
+                if current_on != want_on:
+                    active_btn = (tr["buttons"]["zap_vyp"], active_buttons["zap_vyp"][1])
+                    press_count = 0
+                    power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
+                    nav_state = "SEND_SINGLE"
+                    set_operation("button_press", detail="zap_vyp")
+                else:
+                    print(f"[RS485] Climate: kotel už je ve stavu {pending_climate_mode}, přeskakuji.")
+            pending_climate_mode = None
 
     def parse_menu_page(snapshot: tuple[str, str, str, str]) -> None:
         nonlocal last_numeric_tuv_target
@@ -1320,38 +1483,12 @@ def main() -> int:
         while not stop_event.is_set():
             now = time.monotonic()
 
-            cur_mqtt_online = mqtt_connected.is_set()
-            if cur_mqtt_online != last_web_mqtt_online:
-                last_web_mqtt_online = cur_mqtt_online
-                web_state.update(mqtt_online=cur_mqtt_online)
-
-            with rejected_params_lock:
-                pending_rejects = list(rejected_params)
-                rejected_params.clear()
-            for rkey in pending_rejects:
-                republish_param_state(rkey)
-
-            if need_state_resync.is_set() and mqtt_connected.is_set():
-                need_state_resync.clear()
-                set_availability(rs485_online, force=True)
-                for k, v in list(last_published.items()):
-                    client.publish(f"{base_topic}/{k}", str(v), retain=True)
-            elif need_availability_sync.is_set():
-                need_availability_sync.clear()
-                set_availability(rs485_online, force=True)
-
-            if rs485_online and (now - last_valid_frame_at) > RS485_OFFLINE_TIMEOUT:
-                rs485_online = False
-                set_availability(False)
-                print("[RS485] Varování: více než 60 s bez platného rámce, označuji zařízení jako offline.")
-
-            publish_rs485_stats(force=False)
-
             # Otevření / znovupřipojení sériového portu (nebo TCP/RFC2217 URL) s backoffem
             if ser is None or not ser.is_open:
                 try:
                     ser = open_serial_connection(cfg)
                     serial_retry_delay = 2.0
+                    tx_stale_skip_streak = 0
                     buf.clear()
                     stable_filter.reset()
                     print(f"[RS485] Spojení {conn_label} otevřeno.")
@@ -1365,177 +1502,224 @@ def main() -> int:
                     serial_retry_delay = min(serial_retry_delay * 2.0, 30.0)
                     continue
 
-            if nav_state == "WAIT_HOME" and now >= wait_until:
-                press_count = 0
-                nav_state = "SEND_UP"
-            elif nav_state == "WAIT_DATA" and (len(seen_temps) >= 4 or now >= wait_until):
-                press_count = 0
-                return_retries = 0
-                nav_state = "SEND_HOME_END"
-            elif nav_state == "PARAMS_WAIT_HOME" and now >= wait_until:
-                press_count = 0
-                params_step = 0
-                params_same_count = 0
-                params_last_snapshot = None
-                nav_state = "PARAMS_SEND_DOWN"
-            elif nav_state == "PARAMS_WAIT_PAGE":
-                early_ready = (
-                    stable_snapshot is not None
-                    and stable_snapshot != params_last_snapshot
-                    and now >= params_step_sent_at + 0.35
-                )
-                if now >= wait_until or early_ready:
-                    current_snap = stable_snapshot if stable_snapshot is not None else prev_snapshot
-                    if debug:
-                        print(f"[DEBUG][PARAMS] Krok {params_step + 1}: {current_snap}")
-                    if stable_snapshot is not None:
-                        parse_menu_page(stable_snapshot)
+            # Vedlejší úlohy spouštíme jen mezi rámci (nikdy uprostřed příjmu bajtů rámce!)
+            if not buf:
+                if nav_state == "WAIT_HOME" and now >= wait_until:
+                    press_count = 0
+                    nav_state = "SEND_UP"
+                elif nav_state == "SINGLE_COOLDOWN" and now >= wait_until:
+                    nav_state = "IDLE"
+                    suppress_lcd_preview = False
+                    set_operation("idle", last_result=single_done_msg)
+                elif nav_state == "WAIT_DATA" and (len(seen_temps) >= 4 or now >= wait_until):
+                    press_count = 0
+                    return_retries = 0
+                    nav_state = "SEND_HOME_END"
+                elif nav_state == "PARAMS_WAIT_HOME" and now >= wait_until:
+                    press_count = 0
+                    params_step = 0
+                    params_same_count = 0
+                    params_last_snapshot = None
+                    nav_state = "PARAMS_SEND_DOWN"
+                elif nav_state == "PARAMS_WAIT_PAGE":
+                    early_ready = (
+                        stable_snapshot is not None
+                        and stable_snapshot != params_last_snapshot
+                        and now >= params_step_sent_at + 0.35
+                    )
+                    if now >= wait_until or early_ready:
+                        current_snap = stable_snapshot if stable_snapshot is not None else prev_snapshot
+                        if debug:
+                            print(f"[DEBUG][PARAMS] Krok {params_step + 1}: {current_snap}")
+                        if stable_snapshot is not None:
+                            parse_menu_page(stable_snapshot)
 
-                    if current_snap is not None and current_snap == params_last_snapshot:
-                        params_same_count += 1
-                    elif current_snap is not None:
-                        params_same_count = 0
-                        params_last_snapshot = current_snap
-                        params_step += 1
-                    else:
-                        params_same_count += 1
+                        if current_snap is not None and current_snap == params_last_snapshot:
+                            params_same_count += 1
+                        elif current_snap is not None:
+                            params_same_count = 0
+                            params_last_snapshot = current_snap
+                            params_step += 1
+                        else:
+                            params_same_count += 1
 
-                    # Konec menu po návratu na hlavní obrazovku nebo po 2 stejných stránkách za sebou
-                    if (params_step > 1 and is_main_screen) or (params_same_count >= 2) or (params_step >= PARAMS_MAX_STEPS):
-                        summary_msg = f"Načítání parametrů dokončeno ({params_step} stránek)."
-                        print(f"[RS485] Makro: {summary_msg}")
-                        if is_main_screen:
-                            nav_state = "IDLE"
-                            suppress_lcd_preview = False
-                            set_operation("idle", last_result=summary_msg)
+                        # Konec menu po návratu na hlavní obrazovku nebo po 2 stejných stránkách za sebou
+                        if (params_step > 1 and is_main_screen) or (params_same_count >= 2) or (params_step >= PARAMS_MAX_STEPS):
+                            summary_msg = f"Načítání parametrů dokončeno ({params_step} stránek)."
+                            print(f"[RS485] Makro: {summary_msg}")
+                            if is_main_screen:
+                                nav_state = "IDLE"
+                                suppress_lcd_preview = False
+                                set_operation("idle", last_result=summary_msg)
+                            else:
+                                press_count = 0
+                                return_retries = 0
+                                nav_state = "SEND_HOME_END"
                         else:
                             press_count = 0
-                            return_retries = 0
-                            nav_state = "SEND_HOME_END"
-                    else:
-                        press_count = 0
-                        nav_state = "PARAMS_SEND_DOWN"
-            elif nav_state == "VERIFY_HOME":
-                if is_main_screen:
-                    nav_state = "IDLE"
-                    suppress_lcd_preview = False
-                    set_operation("idle", last_result="Dokončeno")
-                elif now >= wait_until:
-                    if return_retries < 4:
-                        return_retries += 1
-                        press_count = 0
-                        print(f"[RS485] Makro: displej se nevrátil, opakuji DOMŮ ({return_retries}/4)...")
-                        nav_state = "SEND_HOME_END"
-                    else:
-                        msg = "Nepodařilo se potvrdit návrat na hlavní obrazovku."
-                        print(f"[RS485] Makro: {msg}")
+                            nav_state = "PARAMS_SEND_DOWN"
+                elif nav_state == "VERIFY_HOME":
+                    if is_main_screen:
                         nav_state = "IDLE"
                         suppress_lcd_preview = False
-                        set_operation("idle", last_result=msg)
-            elif nav_state == "PRESET_MODE":
-                preset_outcome = preset_ctrl.tick(now, is_main_screen, last_published.get("rezim_kod"))
-                if preset_outcome is not None:
-                    if preset_ctrl.last_message:
-                        print(f"[RS485] Climate: {preset_ctrl.last_message}")
-                    if preset_outcome == "aborted":
-                        republish_state("rezim")
-                    nav_state = "IDLE"
-                    suppress_lcd_preview = False
-                    set_operation("idle", last_result=preset_ctrl.last_message)
-            elif nav_state == "PARAM_WRITE":
-                write_outcome = param_write_ctrl.tick(now, is_main_screen, stable_snapshot, tr)
-                if write_outcome is not None:
-                    pkey = param_write_ctrl.last_param_key
-                    if param_write_ctrl.last_message:
-                        print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
-                    if write_outcome == "done" and pkey:
-                        publish_param_write_result(pkey, param_write_ctrl.final_value, param_write_ctrl.final_is_off)
-                    elif write_outcome == "aborted" and pkey:
-                        republish_param_state(pkey)
-                    nav_state = "IDLE"
-                    suppress_lcd_preview = False
-                    set_operation("idle", last_result=param_write_ctrl.last_message)
-            elif nav_state == "TIME_SYNC":
-                sync_outcome = time_sync_ctrl.tick(now, is_main_screen, stable_snapshot, datetime.now(local_tz))
-                if sync_outcome is not None:
-                    if time_sync_ctrl.last_message:
-                        print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
-                    cooldown = AUTO_TIME_SYNC_SUCCESS_COOLDOWN if sync_outcome == "done" else AUTO_TIME_SYNC_RETRY_COOLDOWN
-                    next_auto_time_sync_allowed = now + cooldown
-                    drift_exceeded_since = None
-                    nav_state = "IDLE"
-                    suppress_lcd_preview = False
-                    set_operation("idle", last_result=time_sync_ctrl.last_message)
-
-            # Periodická aktualizace odchylky času kotle (i když se minuta kotle nezměnila)
-            if (now - last_drift_check_at) >= 5.0 and rs485_online and is_main_screen and "cas_kotle" in last_published:
-                last_drift_check_at = now
-                now_dt_check = datetime.now(local_tz)
-                drift = compute_clock_drift_minutes(last_published["cas_kotle"], now_dt_check)
-                if drift is not None:
-                    send("odchylka_casu_kotle", drift)
-
-            # Automatická synchronizace času kotle při trvalé odchylce >= práh
-            if auto_time_sync_threshold > 0 and rs485_online and nav_state == "IDLE" and cmd_queue.empty():
-                now_dt_sync = datetime.now(local_tz)
-                cur_drift = last_published.get("odchylka_casu_kotle")
-                expected_day = tr["day_names"].get(DAY_KEYS_ORDER[now_dt_sync.weekday()])
-                day_mismatch = (
-                    "den_v_tydnu" in last_published
-                    and last_published["den_v_tydnu"] != expected_day
-                )
-                needs_sync = (
-                    isinstance(cur_drift, int) and abs(cur_drift) >= auto_time_sync_threshold
-                ) or day_mismatch
-                if needs_sync:
-                    if drift_exceeded_since is None:
-                        drift_exceeded_since = now
-                    elif (
-                        (now - drift_exceeded_since) >= AUTO_TIME_SYNC_CONFIRM_SECONDS
-                        and now >= next_auto_time_sync_allowed
-                        and is_main_screen
-                        and last_published.get("alarm") != "ON"
-                        and 5 <= now_dt_sync.second <= 45
-                    ):
-                        print(
-                            f"[AUTO] Odchylka času kotle ({cur_drift} min, nesoulad dne: {day_mismatch}) "
-                            f"překročila práh {auto_time_sync_threshold} min, spouštím synchronizaci..."
-                        )
-                        try:
-                            cmd_queue.put_nowait(("synchronizovat_cas", "auto"))
-                        except queue.Full:
-                            pass
+                        set_operation("idle", last_result="Dokončeno")
+                    elif now >= wait_until:
+                        if return_retries < 4:
+                            return_retries += 1
+                            press_count = 0
+                            print(f"[RS485] Makro: displej se nevrátil, opakuji DOMŮ ({return_retries}/4)...")
+                            nav_state = "SEND_HOME_END"
+                        else:
+                            msg = "Nepodařilo se potvrdit návrat na hlavní obrazovku."
+                            print(f"[RS485] Makro: {msg}")
+                            nav_state = "IDLE"
+                            suppress_lcd_preview = False
+                            set_operation("idle", last_result=msg)
+                elif nav_state == "PRESET_MODE":
+                    preset_outcome = preset_ctrl.tick(now, is_main_screen, last_published.get("rezim_kod"))
+                    if preset_outcome is not None:
+                        if preset_ctrl.last_message:
+                            print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                        if preset_outcome == "aborted":
+                            republish_state("rezim")
+                        nav_state = "IDLE"
+                        suppress_lcd_preview = False
+                        set_operation("idle", last_result=preset_ctrl.last_message)
+                elif nav_state == "PARAM_WRITE":
+                    write_outcome = param_write_ctrl.tick(now, is_main_screen, stable_snapshot, tr)
+                    if write_outcome is not None:
+                        pkey = param_write_ctrl.last_param_key
+                        if param_write_ctrl.last_message:
+                            print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                        if write_outcome == "done" and pkey:
+                            publish_param_write_result(pkey, param_write_ctrl.final_value, param_write_ctrl.final_is_off)
+                        elif write_outcome == "aborted" and pkey:
+                            republish_param_state(pkey)
+                        nav_state = "IDLE"
+                        suppress_lcd_preview = False
+                        set_operation("idle", last_result=param_write_ctrl.last_message)
+                elif nav_state == "TIME_SYNC":
+                    sync_outcome = time_sync_ctrl.tick(now, is_main_screen, stable_snapshot, datetime.now(local_tz))
+                    if sync_outcome is not None:
+                        if time_sync_ctrl.last_message:
+                            print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                        cooldown = AUTO_TIME_SYNC_SUCCESS_COOLDOWN if sync_outcome == "done" else AUTO_TIME_SYNC_RETRY_COOLDOWN
+                        next_auto_time_sync_allowed = now + cooldown
                         drift_exceeded_since = None
-                else:
-                    drift_exceeded_since = None
+                        nav_state = "IDLE"
+                        suppress_lcd_preview = False
+                        set_operation("idle", last_result=time_sync_ctrl.last_message)
 
-            # Jednorázové automatické načtení parametrů kotle po startu
-            if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
-                if last_published.get("alarm") == "ON" or not is_main_screen:
-                    auto_params_at = now + 60.0
-                else:
-                    print("[AUTO] Spouštím jednorázové načtení parametrů kotle po startu...")
-                    try:
-                        cmd_queue.put_nowait(("nacist_parametry", "auto"))
-                    except queue.Full:
-                        pass
-                    auto_params_pending = False
+                # Okamžité vyjmutí příkazu z fronty mimo kritické TX okno RS485
+                if nav_state == "IDLE" and (not cmd_queue.empty() or pending_climate_mode is not None):
+                    dequeue_next_command()
 
-            # Plánovač automatického načítání teplot (s pojistkou proti rušení menu a při aktivním alarmu)
-            if refresh_interval > 0 and now >= next_auto_refresh and nav_state == "IDLE" and cmd_queue.empty():
-                if last_published.get("alarm") == "ON":
-                    print("[AUTO] Aktivní alarm kotle, odkládám automatické načítání teplot o 60 s.")
-                    next_auto_refresh = now + 60.0
-                elif is_main_screen and rs485_online:
-                    print(f"[AUTO] Spouštím automatické načtení teplot (další za {auto_refresh_minutes} min)...")
-                    try:
-                        cmd_queue.put_nowait(("nacist_teploty", "auto"))
-                    except queue.Full:
-                        pass
-                    next_auto_refresh = now + refresh_interval
-                elif rs485_online:
-                    print("[AUTO] Displej není na hlavní obrazovce (někdo je v menu), odkládám o 60 s.")
-                    next_auto_refresh = now + 60.0
+                if now >= next_housekeeping_at:
+                    next_housekeeping_at = now + 0.1
+
+                    cur_mqtt_online = mqtt_connected.is_set()
+                    if cur_mqtt_online != last_web_mqtt_online:
+                        last_web_mqtt_online = cur_mqtt_online
+                        web_state.update(mqtt_online=cur_mqtt_online)
+
+                    with rejected_params_lock:
+                        pending_rejects = list(rejected_params)
+                        rejected_params.clear()
+                    for rkey in pending_rejects:
+                        republish_param_state(rkey)
+
+                    if need_state_resync.is_set() and mqtt_connected.is_set():
+                        need_state_resync.clear()
+                        set_availability(rs485_online, force=True)
+                        for k, v in list(last_published.items()):
+                            client.publish(f"{base_topic}/{k}", str(v), retain=True)
+                    elif need_availability_sync.is_set():
+                        need_availability_sync.clear()
+                        set_availability(rs485_online, force=True)
+
+                    if rs485_online and (now - last_valid_frame_at) > RS485_OFFLINE_TIMEOUT:
+                        rs485_online = False
+                        set_availability(False)
+                        print("[RS485] Varování: více než 60 s bez platného rámce, označuji zařízení jako offline.")
+
+                    publish_rs485_stats(force=False)
+
+                    # Periodická aktualizace odchylky času kotle (i když se minuta kotle nezměnila)
+                    if (now - last_drift_check_at) >= 5.0 and rs485_online and is_main_screen and "cas_kotle" in last_published:
+                        last_drift_check_at = now
+                        now_dt_check = datetime.now(local_tz)
+                        drift = compute_clock_drift_minutes(last_published["cas_kotle"], now_dt_check)
+                        if drift is not None:
+                            send("odchylka_casu_kotle", drift)
+
+                    # Automatická synchronizace času kotle při trvalé odchylce >= práh (max 1× za sekundu)
+                    if (
+                        auto_time_sync_threshold > 0
+                        and rs485_online
+                        and nav_state == "IDLE"
+                        and cmd_queue.empty()
+                        and (now - last_time_sync_check_at) >= 1.0
+                    ):
+                        last_time_sync_check_at = now
+                        now_dt_sync = datetime.now(local_tz)
+                        cur_drift = last_published.get("odchylka_casu_kotle")
+                        expected_day = tr["day_names"].get(DAY_KEYS_ORDER[now_dt_sync.weekday()])
+                        day_mismatch = (
+                            "den_v_tydnu" in last_published
+                            and last_published["den_v_tydnu"] != expected_day
+                        )
+                        needs_sync = (
+                            isinstance(cur_drift, int) and abs(cur_drift) >= auto_time_sync_threshold
+                        ) or day_mismatch
+                        if needs_sync:
+                            if drift_exceeded_since is None:
+                                drift_exceeded_since = now
+                            elif (
+                                (now - drift_exceeded_since) >= AUTO_TIME_SYNC_CONFIRM_SECONDS
+                                and now >= next_auto_time_sync_allowed
+                                and is_main_screen
+                                and last_published.get("alarm") != "ON"
+                                and 5 <= now_dt_sync.second <= 45
+                            ):
+                                print(
+                                    f"[AUTO] Odchylka času kotle ({cur_drift} min, nesoulad dne: {day_mismatch}) "
+                                    f"překročila práh {auto_time_sync_threshold} min, spouštím synchronizaci..."
+                                )
+                                try:
+                                    cmd_queue.put_nowait(("synchronizovat_cas", "auto"))
+                                except queue.Full:
+                                    pass
+                                drift_exceeded_since = None
+                        else:
+                            drift_exceeded_since = None
+
+                    # Jednorázové automatické načtení parametrů kotle po startu
+                    if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
+                        if last_published.get("alarm") == "ON" or not is_main_screen:
+                            auto_params_at = now + 60.0
+                        else:
+                            print("[AUTO] Spouštím jednorázové načtení parametrů kotle po startu...")
+                            try:
+                                cmd_queue.put_nowait(("nacist_parametry", "auto"))
+                            except queue.Full:
+                                pass
+                            auto_params_pending = False
+
+                    # Plánovač automatického načítání teplot (s pojistkou proti rušení menu a při aktivním alarmu)
+                    if refresh_interval > 0 and now >= next_auto_refresh and nav_state == "IDLE" and cmd_queue.empty():
+                        if last_published.get("alarm") == "ON":
+                            print("[AUTO] Aktivní alarm kotle, odkládám automatické načítání teplot o 60 s.")
+                            next_auto_refresh = now + 60.0
+                        elif is_main_screen and rs485_online:
+                            print(f"[AUTO] Spouštím automatické načtení teplot (další za {auto_refresh_minutes} min)...")
+                            try:
+                                cmd_queue.put_nowait(("nacist_teploty", "auto"))
+                            except queue.Full:
+                                pass
+                            next_auto_refresh = now + refresh_interval
+                        elif rs485_online:
+                            print("[AUTO] Displej není na hlavní obrazovce (někdo je v menu), odkládám o 60 s.")
+                            next_auto_refresh = now + 60.0
 
             try:
                 b = ser.read(1)
@@ -1553,6 +1737,7 @@ def main() -> int:
                 suppress_lcd_preview = False
                 button_pressed = False
                 is_main_screen = False
+                tx_stale_skip_streak = 0
                 buf.clear()
                 stable_filter.reset()
                 rs485_diag.record_reconnect()
@@ -1572,24 +1757,175 @@ def main() -> int:
                 line_id = frame[1]
 
                 if 0 <= line_id <= 5 and frame[3] == (0x90 + line_id):
-                    crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
-                    rs485_diag.record_frame(crc_ok)
-                    if not crc_ok:
-                        web_state.append_diag(
-                            "CRC",
-                            f"line={line_id} rx=0x{frame[17]:02x} calc_full=0x{calc_full:02x} calc_no_sync=0x{calc_no_sync:02x}",
-                        )
-                    if debug and (line_id not in debug_crc_logged or not crc_ok):
+                    crc_checked = False
+                    if strict_crc:
+                        crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
+                        rs485_diag.record_frame(crc_ok)
+                        crc_checked = True
+                        if not crc_ok:
+                            web_state.append_diag(
+                                "CRC",
+                                f"line={line_id} rx=0x{frame[17]:02x} calc_full=0x{calc_full:02x} calc_no_sync=0x{calc_no_sync:02x}",
+                            )
+                            if debug:
+                                debug_crc_logged.add(line_id)
+                                print(
+                                    f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
+                                    f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
+                                )
+                            buf.clear()
+                            continue
+
+                    last_valid_frame_at = time.monotonic()
+                    post_tx_logs: list[str] = []
+                    post_tx_op: tuple[str, str] | None = None
+
+                    # Vysílání v okně pro emulovaný displej (hned po paketu aa <tx_line_id> – bez blokujících operací)
+                    if line_id == tx_line_id and is_tx_nav_state():
+                        in_waiting = getattr(ser, "in_waiting", 0)
+                        if isinstance(in_waiting, int) and in_waiting > 0 and tx_stale_skip_streak < MAX_TX_STALE_SKIPS:
+                            tx_stale_skip_streak += 1
+                            rs485_diag.record_tx_stale_skip()
+                        else:
+                            tx_stale_skip_streak = 0
+                            try:
+                                if nav_state == "SEND_SINGLE":
+                                    write_rs485(active_btn[1], True)
+                                    press_count += 1
+                                    if press_count >= 2:
+                                        post_tx_logs.append(f"[RS485] Stisknuto: {active_btn[0]}")
+                                        nav_state = "RELEASE_SINGLE"
+                                elif nav_state == "RELEASE_SINGLE":
+                                    write_rs485(btn_idle, False)
+                                    wait_until = time.monotonic() + SINGLE_RELEASE_COOLDOWN_SECONDS
+                                    single_done_msg = f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno"
+                                    nav_state = "SINGLE_COOLDOWN"
+                                elif nav_state == "SEND_HOME_START":
+                                    write_rs485(active_buttons["zpet"][1], True)
+                                    press_count += 1
+                                    if press_count >= 2:
+                                        post_tx_logs.append("[RS485] Makro: DOMŮ (reset obrazovky)")
+                                        nav_state = "RELEASE_HOME_START"
+                                elif nav_state == "RELEASE_HOME_START":
+                                    write_rs485(btn_idle, False)
+                                    wait_until = time.monotonic() + 0.4
+                                    nav_state = "WAIT_HOME"
+                                elif nav_state == "SEND_UP":
+                                    write_rs485(active_buttons["sipka_nahoru"][1], True)
+                                    press_count += 1
+                                    if press_count >= 2:
+                                        post_tx_logs.append("[RS485] Makro: NAHORU")
+                                        nav_state = "RELEASE_UP"
+                                elif nav_state == "RELEASE_UP":
+                                    write_rs485(btn_idle, False)
+                                    nav_state = "WAIT_DATA"
+                                    wait_until = time.monotonic() + 1.5
+                                elif nav_state == "SEND_HOME_END":
+                                    if seen_temps or not is_main_screen:
+                                        write_rs485(active_buttons["zpet"][1], True)
+                                        press_count += 1
+                                        if press_count >= 2:
+                                            if return_retries == 0 and seen_temps:
+                                                summary = ", ".join(f"{k}={v}" for k, v in seen_temps.items())
+                                                post_tx_logs.append(f"[RS485] Makro: DOMŮ (načteno {len(seen_temps)}/4: {summary})")
+                                            nav_state = "RELEASE_HOME_END"
+                                    else:
+                                        post_tx_logs.append("[RS485] Makro: obrazovka se nepřepnula, ruším návrat.")
+                                        nav_state = "IDLE"
+                                        suppress_lcd_preview = False
+                                        post_tx_op = ("idle", "Obrazovka se nepřepnula")
+                                elif nav_state == "RELEASE_HOME_END":
+                                    write_rs485(btn_idle, False)
+                                    wait_until = time.monotonic() + 0.35
+                                    nav_state = "VERIFY_HOME"
+                                elif nav_state == "PARAMS_SEND_HOME_START":
+                                    write_rs485(active_buttons["zpet"][1], True)
+                                    press_count += 1
+                                    if press_count >= 2:
+                                        nav_state = "PARAMS_RELEASE_HOME_START"
+                                elif nav_state == "PARAMS_RELEASE_HOME_START":
+                                    write_rs485(btn_idle, False)
+                                    wait_until = time.monotonic() + 0.4
+                                    nav_state = "PARAMS_WAIT_HOME"
+                                elif nav_state == "PARAMS_SEND_DOWN":
+                                    write_rs485(active_buttons["sipka_dolu"][1], True)
+                                    press_count += 1
+                                    if press_count >= 2:
+                                        nav_state = "PARAMS_RELEASE_DOWN"
+                                elif nav_state == "PARAMS_RELEASE_DOWN":
+                                    write_rs485(btn_idle, False)
+                                    prev_snapshot = None
+                                    stable_snapshot = None
+                                    params_step_sent_at = time.monotonic()
+                                    wait_until = params_step_sent_at + 1.1
+                                    nav_state = "PARAMS_WAIT_PAGE"
+                                elif nav_state == "PRESET_MODE":
+                                    tx_action = preset_ctrl.next_tx_action(time.monotonic())
+                                    if tx_action is not None:
+                                        btn_name, is_press = tx_action
+                                        write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                elif nav_state == "PARAM_WRITE":
+                                    tx_action = param_write_ctrl.next_tx_action(time.monotonic())
+                                    if tx_action is not None:
+                                        btn_name, is_press = tx_action
+                                        write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                elif nav_state == "TIME_SYNC":
+                                    tx_action = time_sync_ctrl.next_tx_action(time.monotonic())
+                                    if tx_action is not None:
+                                        btn_name, is_press = tx_action
+                                        write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                            except (serial.SerialException, OSError) as exc:
+                                print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
+                                try:
+                                    ser.close()
+                                except OSError:
+                                    pass
+                                ser = None
+                                nav_state = "IDLE"
+                                preset_ctrl.reset()
+                                param_write_ctrl.reset()
+                                time_sync_ctrl.reset()
+                                suppress_lcd_preview = False
+                                button_pressed = False
+                                is_main_screen = False
+                                tx_stale_skip_streak = 0
+                                buf.clear()
+                                stable_filter.reset()
+                                rs485_diag.record_reconnect()
+                                publish_rs485_stats(force=True)
+                                set_operation("idle", last_result="Chyba zápisu RS485")
+                                if rs485_online:
+                                    rs485_online = False
+                                    set_availability(False)
+                                continue
+
+                    # Nekritické kontroly a výpisy provádíme až PO odeslání paketu v TX okně
+                    if not crc_checked:
+                        crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
+                        rs485_diag.record_frame(crc_ok)
+                        if not crc_ok:
+                            web_state.append_diag(
+                                "CRC",
+                                f"line={line_id} rx=0x{frame[17]:02x} calc_full=0x{calc_full:02x} calc_no_sync=0x{calc_no_sync:02x}",
+                            )
+                        if debug and (line_id not in debug_crc_logged or not crc_ok):
+                            debug_crc_logged.add(line_id)
+                            print(
+                                f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
+                                f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
+                            )
+                    elif debug and line_id not in debug_crc_logged:
                         debug_crc_logged.add(line_id)
                         print(
                             f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
                             f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
                         )
-                    if strict_crc and not crc_ok:
-                        buf.clear()
-                        continue
 
-                    last_valid_frame_at = time.monotonic()
+                    for log_msg in post_tx_logs:
+                        print(log_msg)
+                    if post_tx_op is not None:
+                        set_operation(post_tx_op[0], last_result=post_tx_op[1])
+
                     if not rs485_online:
                         rs485_online = True
                         set_availability(True)
@@ -1597,255 +1933,6 @@ def main() -> int:
                     if debug and line_id not in debug_logged_lines:
                         debug_logged_lines.add(line_id)
                         print(f"[DEBUG][FRAME] Ukázkový rámec řádku {line_id}: {frame.hex(' ')}")
-
-                    # Vysílání v okně pro emulovaný displej (hned po paketu aa <tx_line_id>)
-                    if line_id == tx_line_id:
-                        try:
-                            if nav_state == "IDLE":
-                                if not cmd_queue.empty():
-                                    action, arg = cmd_queue.get_nowait()
-                                    if action == "climate_mode":
-                                        pending_climate_mode = arg
-                                    elif action == "preset_mode":
-                                        if preset_ctrl.start(arg, is_main_screen, last_published.get("rezim_kod")):
-                                            print(f"[RS485] Climate: {preset_ctrl.last_message}")
-                                            nav_state = "PRESET_MODE"
-                                            set_operation("switching_mode", detail=str(arg))
-                                        else:
-                                            print(f"[RS485] Climate: {preset_ctrl.last_message}")
-                                            set_operation("idle", last_result=preset_ctrl.last_message)
-                                    elif action == "water_heater_on":
-                                        if last_published.get("water_heater_mode") == "eco":
-                                            msg = "Bojler TUV je už aktivní (eco), přeskakuji."
-                                            print(f"[RS485] {msg}")
-                                            set_operation("idle", last_result=msg)
-                                        elif last_published.get("alarm") == "ON":
-                                            msg = "Zapnutí bojleru TUV zamítnuto (aktivní alarm kotle)."
-                                            print(f"[RS485][SEC] {msg}")
-                                            republish_param_state("teplota_vypnuti_cerpadla_tuv")
-                                            set_operation("idle", last_result=msg)
-                                        elif param_write_ctrl.start(
-                                            "teplota_vypnuti_cerpadla_tuv",
-                                            last_numeric_tuv_target,
-                                            is_main_screen,
-                                        ):
-                                            print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
-                                            nav_state = "PARAM_WRITE"
-                                            set_operation(
-                                                "writing_param",
-                                                detail=f"teplota_vypnuti_cerpadla_tuv={last_numeric_tuv_target}",
-                                            )
-                                        else:
-                                            print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
-                                            republish_param_state("teplota_vypnuti_cerpadla_tuv")
-                                            set_operation("idle", last_result=param_write_ctrl.last_message)
-                                    elif action == "set_param":
-                                        param_key, target_val = arg
-                                        if last_published.get("alarm") == "ON":
-                                            msg = f"Zápis parametru '{param_key}' zamítnut (aktivní alarm kotle)."
-                                            print(f"[RS485][SEC] {msg}")
-                                            republish_param_state(param_key)
-                                            set_operation("idle", last_result=msg)
-                                        elif param_write_ctrl.start(param_key, target_val, is_main_screen):
-                                            print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
-                                            nav_state = "PARAM_WRITE"
-                                            t_lbl = "VYP" if (target_val == 0 and WRITABLE_PARAMETERS[param_key].allow_off) else target_val
-                                            set_operation("writing_param", detail=f"{param_key}={t_lbl}")
-                                        else:
-                                            print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
-                                            republish_param_state(param_key)
-                                            set_operation("idle", last_result=param_write_ctrl.last_message)
-                                    elif action == "synchronizovat_cas":
-                                        if last_published.get("alarm") == "ON":
-                                            msg = "Synchronizace času zamítnuta (aktivní alarm kotle)."
-                                            print(f"[RS485][SEC] {msg}")
-                                            if arg == "auto":
-                                                next_auto_time_sync_allowed = time.monotonic() + AUTO_TIME_SYNC_RETRY_COOLDOWN
-                                            set_operation("idle", last_result=msg)
-                                        elif time_sync_ctrl.start(is_main_screen):
-                                            print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
-                                            suppress_lcd_preview = (arg == "auto")
-                                            nav_state = "TIME_SYNC"
-                                            set_operation("syncing_time", detail="auto" if arg == "auto" else "manual")
-                                    elif action == "nacist_teploty":
-                                        seen_temps.clear()
-                                        press_count = 0
-                                        suppress_lcd_preview = (arg == "auto")
-                                        if refresh_interval > 0:
-                                            next_auto_refresh = time.monotonic() + refresh_interval
-                                        if is_main_screen:
-                                            nav_state = "SEND_UP"
-                                            set_operation("reading_temps", detail="auto" if arg == "auto" else "manual")
-                                        elif arg != "auto":
-                                            nav_state = "SEND_HOME_START"
-                                            set_operation("reading_temps", detail="manual")
-                                        else:
-                                            suppress_lcd_preview = False
-                                    elif action == "nacist_parametry":
-                                        print("[RS485] Makro: spouštím načítání parametrů kotle...")
-                                        seen_temps.clear()
-                                        params_step = 0
-                                        params_same_count = 0
-                                        params_last_snapshot = None
-                                        press_count = 0
-                                        suppress_lcd_preview = (arg == "auto")
-                                        set_operation("reading_params", detail="auto" if arg == "auto" else "manual")
-                                        if is_main_screen:
-                                            nav_state = "PARAMS_SEND_DOWN"
-                                        else:
-                                            nav_state = "PARAMS_SEND_HOME_START"
-                                    elif action in active_buttons:
-                                        if action == "zap_vyp":
-                                            if time.monotonic() < power_cooldown_until:
-                                                print("[RS485] Ochranná prodleva vypínače aktivní, přeskakuji stisk.")
-                                            else:
-                                                active_btn = (tr["buttons"][action], active_buttons[action][1])
-                                                press_count = 0
-                                                power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
-                                                nav_state = "SEND_SINGLE"
-                                                set_operation("button_press", detail=action)
-                                        else:
-                                            active_btn = (tr["buttons"][action], active_buttons[action][1])
-                                            press_count = 0
-                                            nav_state = "SEND_SINGLE"
-                                            set_operation("button_press", detail=action)
-
-                                if nav_state == "IDLE" and pending_climate_mode is not None and time.monotonic() >= power_cooldown_until:
-                                    current_state = last_published.get("kotel_zapnuty")
-                                    if current_state is None or not is_main_screen:
-                                        print(
-                                            "[RS485] Climate: stav kotle není potvrzen na hlavní obrazovce, "
-                                            "přeskakuji bezpečně přepnutí."
-                                        )
-                                    else:
-                                        current_on = current_state == "ON"
-                                        want_on = pending_climate_mode == "heat"
-                                        if current_on != want_on:
-                                            active_btn = (tr["buttons"]["zap_vyp"], active_buttons["zap_vyp"][1])
-                                            press_count = 0
-                                            power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
-                                            nav_state = "SEND_SINGLE"
-                                        else:
-                                            print(f"[RS485] Climate: kotel už je ve stavu {pending_climate_mode}, přeskakuji.")
-                                    pending_climate_mode = None
-
-                            if nav_state == "SEND_SINGLE":
-                                write_rs485(active_btn[1], True)
-                                press_count += 1
-                                if press_count >= 2:
-                                    print(f"[RS485] Stisknuto: {active_btn[0]}")
-                                    nav_state = "RELEASE_SINGLE"
-                            elif nav_state == "SEND_HOME_START":
-                                write_rs485(active_buttons["zpet"][1], True)
-                                press_count += 1
-                                if press_count >= 2:
-                                    print("[RS485] Makro: DOMŮ (reset obrazovky)")
-                                    nav_state = "RELEASE_HOME_START"
-                            elif nav_state == "RELEASE_HOME_START":
-                                write_rs485(btn_idle, False)
-                                wait_until = time.monotonic() + 0.4
-                                nav_state = "WAIT_HOME"
-                            elif nav_state == "SEND_UP":
-                                write_rs485(active_buttons["sipka_nahoru"][1], True)
-                                press_count += 1
-                                if press_count >= 2:
-                                    print("[RS485] Makro: NAHORU")
-                                    nav_state = "RELEASE_UP"
-                            elif nav_state == "RELEASE_UP":
-                                write_rs485(btn_idle, False)
-                                nav_state = "WAIT_DATA"
-                                wait_until = time.monotonic() + 1.5
-                            elif nav_state == "SEND_HOME_END":
-                                if seen_temps or not is_main_screen:
-                                    write_rs485(active_buttons["zpet"][1], True)
-                                    press_count += 1
-                                    if press_count >= 2:
-                                        if return_retries == 0 and seen_temps:
-                                            summary = ", ".join(f"{k}={v}" for k, v in seen_temps.items())
-                                            print(f"[RS485] Makro: DOMŮ (načteno {len(seen_temps)}/4: {summary})")
-                                        nav_state = "RELEASE_HOME_END"
-                                else:
-                                    print("[RS485] Makro: obrazovka se nepřepnula, ruším návrat.")
-                                    nav_state = "IDLE"
-                                    suppress_lcd_preview = False
-                                    set_operation("idle", last_result="Obrazovka se nepřepnula")
-                            elif nav_state == "RELEASE_HOME_END":
-                                write_rs485(btn_idle, False)
-                                wait_until = time.monotonic() + 0.35
-                                nav_state = "VERIFY_HOME"
-                            elif nav_state == "RELEASE_SINGLE":
-                                write_rs485(btn_idle, False)
-                                nav_state = "IDLE"
-                                suppress_lcd_preview = False
-                                set_operation("idle", last_result=f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno")
-                            elif nav_state == "PARAMS_SEND_HOME_START":
-                                write_rs485(active_buttons["zpet"][1], True)
-                                press_count += 1
-                                if press_count >= 2:
-                                    nav_state = "PARAMS_RELEASE_HOME_START"
-                            elif nav_state == "PARAMS_RELEASE_HOME_START":
-                                write_rs485(btn_idle, False)
-                                wait_until = time.monotonic() + 0.4
-                                nav_state = "PARAMS_WAIT_HOME"
-                            elif nav_state == "PARAMS_SEND_DOWN":
-                                write_rs485(active_buttons["sipka_dolu"][1], True)
-                                press_count += 1
-                                if press_count >= 2:
-                                    nav_state = "PARAMS_RELEASE_DOWN"
-                            elif nav_state == "PARAMS_RELEASE_DOWN":
-                                write_rs485(btn_idle, False)
-                                prev_snapshot = None
-                                stable_snapshot = None
-                                params_step_sent_at = time.monotonic()
-                                wait_until = params_step_sent_at + 1.1
-                                nav_state = "PARAMS_WAIT_PAGE"
-                            elif nav_state == "PRESET_MODE":
-                                tx_action = preset_ctrl.next_tx_action(time.monotonic())
-                                if tx_action is not None:
-                                    btn_name, is_press = tx_action
-                                    if is_press:
-                                        write_rs485(active_buttons[btn_name][1], True)
-                                    else:
-                                        write_rs485(btn_idle, False)
-                            elif nav_state == "PARAM_WRITE":
-                                tx_action = param_write_ctrl.next_tx_action(time.monotonic())
-                                if tx_action is not None:
-                                    btn_name, is_press = tx_action
-                                    if is_press:
-                                        write_rs485(active_buttons[btn_name][1], True)
-                                    else:
-                                        write_rs485(btn_idle, False)
-                            elif nav_state == "TIME_SYNC":
-                                tx_action = time_sync_ctrl.next_tx_action(time.monotonic())
-                                if tx_action is not None:
-                                    btn_name, is_press = tx_action
-                                    if is_press:
-                                        write_rs485(active_buttons[btn_name][1], True)
-                                    else:
-                                        write_rs485(btn_idle, False)
-                        except (serial.SerialException, OSError) as exc:
-                            print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
-                            try:
-                                ser.close()
-                            except OSError:
-                                pass
-                            ser = None
-                            nav_state = "IDLE"
-                            preset_ctrl.reset()
-                            param_write_ctrl.reset()
-                            time_sync_ctrl.reset()
-                            suppress_lcd_preview = False
-                            button_pressed = False
-                            is_main_screen = False
-                            buf.clear()
-                            stable_filter.reset()
-                            rs485_diag.record_reconnect()
-                            publish_rs485_stats(force=True)
-                            set_operation("idle", last_result="Chyba zápisu RS485")
-                            if rs485_online:
-                                rs485_online = False
-                                set_availability(False)
-                            continue
 
                     status_byte = frame[2]
                     payload = frame[5:17]
