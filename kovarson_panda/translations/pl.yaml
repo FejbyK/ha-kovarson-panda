@@ -2,6 +2,9 @@ configuration:
   serial_port:
     name: Port szeregowy (USB–RS485)
     description: Ścieżka do konwertera szeregowego, np. /dev/ttyUSB0 lub /dev/serial/by-id/...
+  serial_url:
+    name: Sieciowy konwerter RS485 (URL)
+    description: Opcjonalny adres URL konwertera TCP/RFC2217 (socket://host:port lub rfc2217://host:port). Ma pierwszeństwo przed serial_port.
   baud_rate:
     name: Prędkość transmisji (baud)
     description: Prędkość transmisji magistrali RS485 (57600 dla Kovarson Panda).
@@ -32,9 +35,33 @@ configuration:
   auto_refresh_minutes:
     name: Interwał automatycznego odczytu temperatur (min)
     description: Interwał w minutach dla automatycznego odczytu dodatkowych temperatur (0 = wyłączony).
+  auto_read_params_on_start:
+    name: Automatycznie odczytaj parametry po starcie
+    description: Jednorazowo przechodzi przez menu kotła ok. 35 s po uruchomieniu, aby odczytać wszystkie parametry (na ekranie głównym i bez alarmu).
+  auto_time_sync_threshold_minutes:
+    name: Próg automatycznej synchronizacji czasu (min)
+    description: Automatycznie synchronizuje zegar kotła przy odchyłce >= X minut (0 = wyłączone, tylko przycisk ręczny; maks. raz na 6 godzin).
+  panel_address:
+    name: Adres wirtualnego panelu (1–3)
+    description: Adres emulowanego panelu zdalnego na magistrali RS485 (domyślnie 2; nie może kolidować z fizycznym panelem).
+  strict_crc:
+    name: Ścisła kontrola CRC-8 ramek przychodzących
+    description: Odrzuca uszkodzone ramki RS485 na podstawie CRC-8. Włącz dopiero po sprawdzeniu [DEBUG][CRC] ok=True w logach debugowania.
   allow_raw_buttons:
     name: Udostępnij bezpośrednie przyciski panelu kotła
     description: Udostępnia w Home Assistant wszystkie 6 fizycznych przycisków panelu (w tym ENTER, strzałki i włącznik). Zaleca się pozostawić wyłączone.
+  allow_parameter_write:
+    name: Zezwól na zapis parametrów kotła z HA
+    description: Włącza regulację temperatury zadanej w encji climate oraz 13 encji konfiguracyjnych number z weryfikacją każdego kroku na LCD.
+  enable_water_heater:
+    name: Utwórz encję bojlera (water_heater)
+    description: Włącza natywną encję water_heater dla czujnika i pompy CWU. Pozostaw wyłączone, jeśli wejście CWU jest używane do innego celu (np. grzejniki).
+  tuv_sensor_name:
+    name: Własna nazwa czujnika CWU
+    description: Opcjonalna własna nazwa encji teplota_tuv (np. Temperatura grzejników). Puste = domyślna nazwa.
+  enable_web_ui:
+    name: Włącz interfejs WWW (Ingress)
+    description: Udostępnia na żywo wirtualny panel kotła oraz diagnostykę RS485 w panelu bocznym Home Assistant.
   language:
     name: Język encji
     description: "auto = wykryj z języka Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; pozostałe -> en) lub wybierz ręcznie."

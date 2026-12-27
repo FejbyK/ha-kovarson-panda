@@ -1,4 +1,6 @@
+from datetime import datetime
 import json
+import math
 import os
 import queue
 import re
@@ -19,19 +21,58 @@ except ImportError:  # pragma: no cover - non-POSIX environments
 import paho.mqtt.client as mqtt
 import serial
 
-from i18n import TRANSLATIONS, resolve_language
+from alarms import (
+    STATUS_BIT_ALARM,
+    STATUS_BIT_CH_PUMP,
+    STATUS_BIT_CIRC_PUMP,
+    STATUS_BIT_DHW_PUMP,
+    STATUS_BIT_FAN,
+    STATUS_BIT_FEEDER,
+    STATUS_BIT_FLOOR_PUMP,
+    STATUS_BIT_THERMOSTAT,
+    detect_alarm,
+    format_status_byte_diff,
+)
+from boiler_logic import (
+    DAY_KEYS_ORDER,
+    WRITABLE_PARAMETERS,
+    compute_clock_drift_minutes,
+    detect_dhw_priority,
+    extract_numeric_param_value,
+    format_lcd_preview,
+    is_boiler_heating_state,
+    is_boiler_off_state,
+    parse_menu_values,
+    resolve_preset_mode_code,
+)
+from i18n import TRANSLATIONS, resolve_language, resolve_timezone
+from protocol import (
+    Rs485Diagnostics,
+    StableFilter,
+    build_button_packets,
+    decode_lcd_payload,
+    validate_serial_url,
+    verify_incoming_frame_crc,
+)
+from state_machine import ParameterWriteController, PresetModeController, TimeSyncController
+from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
+ADDON_VERSION = "1.12.0"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
 DISCOVERY_PREFIX = "homeassistant"
+HA_STATUS_TOPIC = f"{DISCOVERY_PREFIX}/status"
 
 CMD_QUEUE_MAXSIZE = 16
 MAX_CMD_PAYLOAD_BYTES = 64
 POWER_COOLDOWN_SECONDS = 5.0
 MACRO_DEBOUNCE_SECONDS = 2.0
 RS485_OFFLINE_TIMEOUT = 60.0
+AUTO_TIME_SYNC_CONFIRM_SECONDS = 65.0
+AUTO_TIME_SYNC_SUCCESS_COOLDOWN = 6 * 3600.0
+AUTO_TIME_SYNC_RETRY_COOLDOWN = 3600.0
 
 BASE_TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*$")
 LOCAL_MQTT_HOSTS = frozenset({"core-mosquitto", "localhost", "127.0.0.1", "::1"})
@@ -44,18 +85,8 @@ CORRECTION_MIN, CORRECTION_MAX = -30, 30
 DURATION_MIN, DURATION_MAX = 0, 36000
 MULTIPLIER_MIN, MULTIPLIER_MAX = 0, 100
 
-# Pakety pro 3. virtuální displej (adresa 02)
-BTN_IDLE = bytes.fromhex("55 02 00 30 54 3c 00")
-
-# Formát: key: (icon, packet)
-BUTTONS = {
-    "sipka_nahoru": ("mdi:arrow-up-bold", bytes.fromhex("55 02 04 30 54 70 00")),
-    "sipka_dolu":   ("mdi:arrow-down-bold", bytes.fromhex("55 02 06 30 54 56 00")),
-    "zpet":         ("mdi:home", bytes.fromhex("55 02 02 30 54 1a 00")),
-    "enter":        ("mdi:keyboard-return", bytes.fromhex("55 02 05 30 54 63 00")),
-    "zmena_rezimu": ("mdi:tune", bytes.fromhex("55 02 01 30 54 2f 00")),
-    "zap_vyp":      ("mdi:power", bytes.fromhex("55 02 03 30 54 09 00")),
-}
+# Výchozí pakety pro 3. virtuální displej (adresa 02) – zachováno pro kompatibilitu
+BTN_IDLE, BUTTONS = build_button_packets(2)
 
 DEVICE_INFO = {
     "identifiers": ["kovarson_panda_01"],
@@ -94,14 +125,28 @@ SENSORS = {
     "den_v_tydnu":                  (None, None, None, "diagnostic"),
     "verze_fw":                     (None, None, None, "diagnostic"),
     "status_bajt":                  (None, None, None, "diagnostic"),
+    "alarm_typ":                    (None, None, None, None),
+    "porucha_cidla_detail":         (None, None, None, "diagnostic"),
+    "lcd_displej":                  (None, None, None, None),
+    "odchylka_casu_kotle":          ("duration", "min", "measurement", "diagnostic"),
+    "stav_operace":                 (None, None, None, "diagnostic"),
+    "rs485_kvalita":                (None, "%", "measurement", "diagnostic"),
 }
 
-# Formát: key: (device_class, entity_category)
+# Formát: key: (device_class, entity_category, icon)
 BINARY_SENSORS = {
-    "kotel_zapnuty": ("power", None),
-    "cerpadlo":      ("running", None),
-    "ventilator":    ("running", None),
-    "podavac":       ("running", None),
+    "kotel_zapnuty":       ("power", None, None),
+    "cerpadlo":            ("running", None, None),
+    "ventilator":          ("running", None, None),
+    "podavac":             ("running", None, None),
+    "cerpadlo_tuv":        ("running", None, "mdi:water-pump"),
+    "cerpadlo_podlahovky": ("running", None, "mdi:heating-coil"),
+    "cerpadlo_cirkulace":  ("running", None, "mdi:pump"),
+    "pokojovy_termostat":  (None, None, "mdi:thermostat"),
+    "alarm":               ("problem", None, "mdi:alert"),
+    "alarm_dioda":         ("problem", "diagnostic", "mdi:alarm-light"),
+    "porucha_cidla":       ("problem", "diagnostic", "mdi:thermometer-alert"),
+    "priorita_tuv":        (None, None, "mdi:water-boiler"),
 }
 
 # Staré / nepoužívané entity, které se při startu automaticky smažou z HA
@@ -109,27 +154,6 @@ OBSOLETE_DISCOVERY_TOPICS = [
     f"{DISCOVERY_PREFIX}/sensor/kovarson_panda/teplota_radiatory/config",
     f"{DISCOVERY_PREFIX}/button/kovarson_panda/skenovat_stranky/config",
 ]
-
-
-class StableFilter:
-    """Vyžaduje shodné čtení v N po sobě jdoucích rámcích proti rušení na sběrnici RS485."""
-
-    def __init__(self, required_matches: int = 2):
-        self.required_matches = required_matches
-        self._last_candidate: dict = {}
-        self._match_count: dict = {}
-
-    def confirm(self, key: str, value) -> bool:
-        if self._last_candidate.get(key) == value:
-            self._match_count[key] = self._match_count.get(key, 0) + 1
-        else:
-            self._last_candidate[key] = value
-            self._match_count[key] = 1
-        return self._match_count[key] >= self.required_matches
-
-    def reset(self) -> None:
-        self._last_candidate.clear()
-        self._match_count.clear()
 
 
 def _in_range(value: float | int, low: float | int, high: float | int) -> bool:
@@ -167,6 +191,22 @@ def validate_ca_cert_path(path: str) -> str:
     return real_path
 
 
+def validate_tuv_sensor_name(name: str) -> str:
+    cleaned = str(name or "").strip()
+    if not cleaned:
+        return ""
+    if len(cleaned) > 64 or any(ord(ch) < 32 for ch in cleaned):
+        raise ValueError("Neplatný název tuv_sensor_name (max 64 znaků bez řídicích znaků).")
+    return cleaned
+
+
+def open_serial_connection(cfg: dict):
+    """Otevře buď síťový převodník (serial_url), nebo lokální sériový port (serial_port)."""
+    if cfg.get("serial_url"):
+        return serial.serial_for_url(cfg["serial_url"], baudrate=cfg["baud_rate"], timeout=1)
+    return serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=1)
+
+
 def load_config(options_path: str = OPTIONS_PATH) -> dict:
     """Načte a přísně zvaliduje konfiguraci z options.json (i pro standalone Docker bez HA schématu)."""
     opts = {}
@@ -178,7 +218,11 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
                     raise ValueError("Soubor options.json musí obsahovat JSON objekt.")
                 opts = loaded
 
-    serial_port = validate_serial_port(opts.get("serial_port") or "/dev/ttyUSB0")
+    serial_url = validate_serial_url(opts.get("serial_url") or "")
+    if serial_url:
+        serial_port = str(opts.get("serial_port") or "/dev/ttyUSB0").strip()
+    else:
+        serial_port = validate_serial_port(opts.get("serial_port") or "/dev/ttyUSB0")
 
     baud_rate = int(opts.get("baud_rate", 57600))
     if not (1200 <= baud_rate <= 115200):
@@ -204,12 +248,31 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
     if auto_refresh_minutes < 0:
         raise ValueError("Hodnota auto_refresh_minutes nesmí být záporná.")
 
+    auto_read_params_on_start = bool(opts.get("auto_read_params_on_start", True))
+
+    auto_time_sync_threshold_minutes = int(opts.get("auto_time_sync_threshold_minutes", 2))
+    if not (0 <= auto_time_sync_threshold_minutes <= 60):
+        raise ValueError(
+            f"Neplatná hodnota auto_time_sync_threshold_minutes ({auto_time_sync_threshold_minutes}): "
+            "očekáván rozsah 0..60."
+        )
+
+    panel_address = int(opts.get("panel_address", 2))
+    if not (1 <= panel_address <= 3):
+        raise ValueError(f"Neplatná hodnota panel_address ({panel_address}): očekáván rozsah 1..3.")
+
+    strict_crc = bool(opts.get("strict_crc", False))
     allow_raw_buttons = bool(opts.get("allow_raw_buttons", False))
+    allow_parameter_write = bool(opts.get("allow_parameter_write", False))
+    enable_water_heater = bool(opts.get("enable_water_heater", False))
+    tuv_sensor_name = validate_tuv_sensor_name(opts.get("tuv_sensor_name") or "")
+    enable_web_ui = bool(opts.get("enable_web_ui", True))
     language = str(opts.get("language") or "auto").strip().lower()
     debug = bool(opts.get("debug", False))
 
     return {
         "serial_port": serial_port,
+        "serial_url": serial_url,
         "baud_rate": baud_rate,
         "mqtt_host": mqtt_host,
         "mqtt_port": mqtt_port,
@@ -220,7 +283,15 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
         "mqtt_ca_cert": mqtt_ca_cert,
         "base_topic": base_topic,
         "auto_refresh_minutes": auto_refresh_minutes,
+        "auto_read_params_on_start": auto_read_params_on_start,
+        "auto_time_sync_threshold_minutes": auto_time_sync_threshold_minutes,
+        "panel_address": panel_address,
+        "strict_crc": strict_crc,
         "allow_raw_buttons": allow_raw_buttons,
+        "allow_parameter_write": allow_parameter_write,
+        "enable_water_heater": enable_water_heater,
+        "tuv_sensor_name": tuv_sensor_name,
+        "enable_web_ui": enable_web_ui,
         "language": language,
         "debug": debug,
     }
@@ -359,8 +430,13 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
         client.publish(topic, "", retain=True)
 
     for key, (dev_class, unit, state_class, entity_category) in SENSORS.items():
+        sensor_name = (
+            (cfg.get("tuv_sensor_name") or tr["sensors"][key])
+            if key == "teplota_tuv"
+            else tr["sensors"][key]
+        )
         cfg_payload = {
-            "name": tr["sensors"][key],
+            "name": sensor_name,
             "unique_id": f"kovarson_panda_{key}",
             "state_topic": f"{base_topic}/{key}",
             "device": DEVICE_INFO,
@@ -374,21 +450,40 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
             cfg_payload["state_class"] = state_class
         if entity_category:
             cfg_payload["entity_category"] = entity_category
+        if key == "alarm_typ":
+            cfg_payload["icon"] = "mdi:alert-circle-outline"
+            cfg_payload["json_attributes_topic"] = f"{base_topic}/alarm_attributes"
+        elif key == "porucha_cidla_detail":
+            cfg_payload["icon"] = "mdi:thermometer-alert"
+        elif key == "lcd_displej":
+            cfg_payload["icon"] = "mdi:monitor"
+            cfg_payload["json_attributes_topic"] = f"{base_topic}/lcd_displej_attributes"
+        elif key == "odchylka_casu_kotle":
+            cfg_payload["icon"] = "mdi:clock-alert-outline"
+        elif key == "stav_operace":
+            cfg_payload["icon"] = "mdi:state-machine"
+            cfg_payload["json_attributes_topic"] = f"{base_topic}/stav_operace_attributes"
+        elif key == "rs485_kvalita":
+            cfg_payload["icon"] = "mdi:signal-variant"
+            cfg_payload["json_attributes_topic"] = f"{base_topic}/rs485_kvalita_attributes"
         client.publish(f"{DISCOVERY_PREFIX}/sensor/kovarson_panda/{key}/config", json.dumps(cfg_payload), retain=True)
 
-    for key, (dev_class, entity_category) in BINARY_SENSORS.items():
+    for key, (dev_class, entity_category, icon) in BINARY_SENSORS.items():
         cfg_payload = {
             "name": tr["binary_sensors"][key],
             "unique_id": f"kovarson_panda_{key}",
             "state_topic": f"{base_topic}/{key}",
             "payload_on": "ON",
             "payload_off": "OFF",
-            "device_class": dev_class,
             "device": DEVICE_INFO,
             **avail_fields,
         }
+        if dev_class:
+            cfg_payload["device_class"] = dev_class
         if entity_category:
             cfg_payload["entity_category"] = entity_category
+        if icon:
+            cfg_payload["icon"] = icon
         client.publish(
             f"{DISCOVERY_PREFIX}/binary_sensor/kovarson_panda/{key}/config",
             json.dumps(cfg_payload),
@@ -434,7 +529,70 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
     }
     client.publish(f"{DISCOVERY_PREFIX}/button/kovarson_panda/nacist_parametry/config", json.dumps(params_cfg), retain=True)
 
-    # Entita typu Climate (Termostat) bez tlačítek +/- pro úpravu teploty
+    sync_time_cfg = {
+        "name": tr["buttons"]["synchronizovat_cas"],
+        "unique_id": "kovarson_panda_synchronizovat_cas",
+        "command_topic": f"{base_topic}/cmd/synchronizovat_cas",
+        "payload_press": "PRESS",
+        "icon": "mdi:clock-sync",
+        "device": DEVICE_INFO,
+        **avail_fields,
+    }
+    client.publish(f"{DISCOVERY_PREFIX}/button/kovarson_panda/synchronizovat_cas/config", json.dumps(sync_time_cfg), retain=True)
+
+    # Entita typu Climate (Termostat) – úprava cílové teploty jen při allow_parameter_write=true
+    allow_param_write = bool(cfg.get("allow_parameter_write", False))
+    for key, spec in WRITABLE_PARAMETERS.items():
+        num_topic = f"{DISCOVERY_PREFIX}/number/kovarson_panda/{key}/config"
+        if allow_param_write:
+            state_key = "teplota_vypnuti_cerpadla_tuv_num" if key == "teplota_vypnuti_cerpadla_tuv" else key
+            num_min = 0 if (spec.allow_off and spec.unit != "°C") else spec.min_val
+            num_cfg = {
+                "name": tr["sensors"][key],
+                "unique_id": f"kovarson_panda_num_{key}",
+                "state_topic": f"{base_topic}/{state_key}",
+                "command_topic": f"{base_topic}/cmd/set_{key}",
+                "min": num_min,
+                "max": spec.max_val,
+                "step": spec.step,
+                "mode": "box",
+                "icon": spec.icon,
+                "entity_category": "config",
+                "device": DEVICE_INFO,
+                **avail_fields,
+            }
+            if spec.unit:
+                num_cfg["unit_of_measurement"] = spec.unit
+            if spec.device_class:
+                num_cfg["device_class"] = spec.device_class
+            client.publish(num_topic, json.dumps(num_cfg), retain=True)
+        else:
+            client.publish(num_topic, "", retain=True)
+
+    enable_water_heater = bool(cfg.get("enable_water_heater", False))
+    wh_topic = f"{DISCOVERY_PREFIX}/water_heater/kovarson_panda/tuv/config"
+    if enable_water_heater:
+        wh_cfg = {
+            "name": tr["water_heater_name"],
+            "unique_id": "kovarson_panda_water_heater",
+            "device": DEVICE_INFO,
+            "temperature_unit": "C",
+            "current_temperature_topic": f"{base_topic}/teplota_tuv",
+            "temperature_state_topic": f"{base_topic}/teplota_vypnuti_cerpadla_tuv_num",
+            "modes": ["off", "eco"],
+            "mode_state_topic": f"{base_topic}/water_heater_mode",
+            **avail_fields,
+        }
+        if allow_param_write:
+            wh_cfg["temperature_command_topic"] = f"{base_topic}/cmd/water_heater_temperature"
+            wh_cfg["mode_command_topic"] = f"{base_topic}/cmd/water_heater_mode"
+            wh_cfg["min_temp"] = 30
+            wh_cfg["max_temp"] = 80
+            wh_cfg["temp_step"] = 1
+        client.publish(wh_topic, json.dumps(wh_cfg), retain=True)
+    else:
+        client.publish(wh_topic, "", retain=True)
+
     climate_cfg = {
         "name": tr["climate_name"],
         "unique_id": "kovarson_panda_climate",
@@ -450,22 +608,217 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
         "preset_mode_command_topic": f"{base_topic}/cmd/preset_mode",
         **avail_fields,
     }
+    if allow_param_write:
+        climate_cfg["temperature_state_topic"] = f"{base_topic}/zadana_teplota"
+        climate_cfg["temperature_command_topic"] = f"{base_topic}/cmd/target_temperature"
+        climate_cfg["min_temp"] = 35
+        climate_cfg["max_temp"] = 90
+        climate_cfg["temp_step"] = 1
     client.publish(f"{DISCOVERY_PREFIX}/climate/kovarson_panda/kotel/config", json.dumps(climate_cfg), retain=True)
     raw_info = "povolena" if allow_raw_buttons else "zakázána"
-    print(f"[MQTT] Auto-Discovery konfigurace (jazyk: {lang}, surová tlačítka: {raw_info}) odeslána.")
+    write_info = "povolen" if allow_param_write else "zakázán"
+    wh_info = "zapnuta" if enable_water_heater else "vypnuta"
+    print(
+        f"[MQTT] Auto-Discovery konfigurace (jazyk: {lang}, surová tlačítka: {raw_info}, "
+        f"zápis parametrů: {write_info}, bojler water_heater: {wh_info}) odeslána."
+    )
+
+
+_CMD_OFF_TOKENS = frozenset({"OFF", "VYP", "WYL", "WYŁ", "AUS", "KI", "NONE"})
+
+
+def build_command_dispatcher(
+    cfg: dict,
+    cmd_queue: queue.Queue,
+    clock=time.monotonic,
+    lang: str = "cs",
+    on_rejected_param=None,
+):
+    """Vytvoří sdílený validátor a dispečer příkazů pro MQTT i Ingress Web UI."""
+    allow_raw_buttons = bool(cfg.get("allow_raw_buttons", False))
+    allow_param_write = bool(cfg.get("allow_parameter_write", False))
+    enable_water_heater = bool(cfg.get("enable_water_heater", False))
+    tr = get_translations(lang)
+    last_macro_time: dict[str, float] = {}
+    debounce_lock = threading.Lock()
+
+    def _reject_param(param_key: str) -> None:
+        if on_rejected_param is not None:
+            on_rejected_param(param_key)
+
+    def dispatch(action: str, raw_value, source: str = "mqtt") -> tuple[int, str]:
+        tag = "[MQTT]" if source == "mqtt" else "[WEB]"
+        raw_str = str("" if raw_value is None else raw_value).strip()
+        payload = raw_str.lower()
+
+        item = None
+        if action == "climate_mode":
+            if payload in ("heat", "off"):
+                item = ("climate_mode", payload)
+            else:
+                return 400, "Neplatný režim kotle (očekáváno heat nebo off)."
+        elif action == "preset_mode":
+            target_code = resolve_preset_mode_code(raw_str, tr)
+            if target_code is None:
+                return 400, f"Neplatný pracovní režim '{raw_str}'."
+            item = ("preset_mode", target_code)
+        elif action == "target_temperature":
+            if not allow_param_write:
+                msg = "Příkaz 'target_temperature' zamítnut (allow_parameter_write=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param("pozadovana_teplota_kotle_ut")
+                return 403, msg
+            try:
+                fval = float(raw_str)
+            except ValueError:
+                _reject_param("pozadovana_teplota_kotle_ut")
+                return 400, "Neplatná teplota."
+            if not math.isfinite(fval):
+                _reject_param("pozadovana_teplota_kotle_ut")
+                return 400, "Neplatná teplota."
+            val = int(round(fval))
+            if not (35 <= val <= 90):
+                _reject_param("pozadovana_teplota_kotle_ut")
+                return 400, "Cílová teplota kotle musí být 35..90 °C."
+            item = ("set_param", ("pozadovana_teplota_kotle_ut", val))
+        elif action == "water_heater_temperature":
+            if not enable_water_heater:
+                return 403, "Entita water_heater není povolena (enable_water_heater=false)."
+            if not allow_param_write:
+                msg = "Příkaz 'water_heater_temperature' zamítnut (allow_parameter_write=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 403, msg
+            try:
+                fval = float(raw_str)
+            except ValueError:
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 400, "Neplatná teplota TUV."
+            if not math.isfinite(fval):
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 400, "Neplatná teplota TUV."
+            val = int(round(fval))
+            if not (30 <= val <= 80):
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 400, "Teplota TUV musí být 30..80 °C."
+            item = ("set_param", ("teplota_vypnuti_cerpadla_tuv", val))
+        elif action == "water_heater_mode":
+            if not enable_water_heater:
+                return 403, "Entita water_heater není povolena (enable_water_heater=false)."
+            if not allow_param_write:
+                msg = "Příkaz 'water_heater_mode' zamítnut (allow_parameter_write=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 403, msg
+            if payload == "off":
+                item = ("set_param", ("teplota_vypnuti_cerpadla_tuv", 0))
+            elif payload == "eco":
+                item = ("water_heater_on", None)
+            else:
+                _reject_param("teplota_vypnuti_cerpadla_tuv")
+                return 400, "Neplatný režim bojleru (očekáváno off nebo eco)."
+        elif action.startswith("set_"):
+            param_key = action[4:]
+            spec = WRITABLE_PARAMETERS.get(param_key)
+            if spec is None:
+                return 400, f"Neznámý parametr '{param_key}'."
+            if not allow_param_write:
+                msg = f"Příkaz '{action}' zamítnut (allow_parameter_write=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param(param_key)
+                return 403, msg
+            if spec.allow_off and raw_str.upper() in _CMD_OFF_TOKENS:
+                item = ("set_param", (param_key, 0))
+            else:
+                try:
+                    fval = float(raw_str)
+                except ValueError:
+                    _reject_param(param_key)
+                    return 400, f"Neplatná hodnota pro '{param_key}'."
+                if not math.isfinite(fval):
+                    _reject_param(param_key)
+                    return 400, f"Neplatná hodnota pro '{param_key}'."
+                val = int(round(fval))
+                if spec.allow_off and val == 0:
+                    item = ("set_param", (param_key, 0))
+                elif spec.min_val <= val <= spec.max_val:
+                    item = ("set_param", (param_key, val))
+                else:
+                    _reject_param(param_key)
+                    return 400, f"Hodnota {val} pro '{param_key}' je mimo rozsah {spec.min_val}..{spec.max_val}."
+        elif action in ("nacist_teploty", "nacist_parametry", "synchronizovat_cas"):
+            if payload != "press":
+                return 400, "Neplatný payload (očekáváno PRESS)."
+            with debounce_lock:
+                now_m = clock()
+                if (now_m - last_macro_time.get(action, -MACRO_DEBOUNCE_SECONDS)) < MACRO_DEBOUNCE_SECONDS:
+                    return 429, f"Akce '{action}' je dočasně zablokována (debounce)."
+                last_macro_time[action] = now_m
+            item = (action, None)
+        elif action in BUTTONS:
+            if not allow_raw_buttons:
+                msg = f"Příkaz '{action}' zamítnut (allow_raw_buttons=false)."
+                print(f"{tag}[SEC] {msg}")
+                return 403, msg
+            if payload != "press":
+                return 400, "Neplatný payload (očekáváno PRESS)."
+            item = (action, None)
+        else:
+            return 400, f"Neznámá akce '{action}'."
+
+        try:
+            cmd_queue.put_nowait(item)
+            if action == "climate_mode":
+                msg = f"Požadavek Climate režim: {payload}"
+            elif action == "preset_mode":
+                msg = f"Požadavek Climate preset_mode: {item[1]}"
+            elif item[0] == "set_param":
+                label = "VYP" if (item[1][1] == 0 and WRITABLE_PARAMETERS[item[1][0]].allow_off) else item[1][1]
+                msg = f"Požadavek zápisu parametru: {item[1][0]} = {label}"
+            elif item[0] == "water_heater_on":
+                msg = "Požadavek zapnutí bojleru TUV (eco)"
+            else:
+                msg = f"Příkaz do fronty: {action}"
+            print(f"{tag} {msg}")
+            return 200, msg
+        except queue.Full:
+            msg = f"Fronta příkazů je plná (max {cmd_queue.maxsize}), příkaz '{action}' zahozen."
+            print(f"{tag}[SEC] {msg}")
+            return 429, msg
+
+    return dispatch
 
 
 def build_command_handler(
     cfg: dict,
     cmd_queue: queue.Queue,
     clock=time.monotonic,
+    lang: str = "cs",
+    on_ha_birth=None,
+    on_rejected_param=None,
+    dispatcher=None,
 ):
     """Vytvoří bezpečný MQTT on_message callback s validací retain, payloadu, oprávnění a limitů fronty."""
     prefix = f"{cfg['base_topic']}/cmd/"
-    allow_raw_buttons = cfg["allow_raw_buttons"]
-    last_macro_time: dict[str, float] = {}
+    dispatch = dispatcher or build_command_dispatcher(
+        cfg,
+        cmd_queue,
+        clock=clock,
+        lang=lang,
+        on_rejected_param=on_rejected_param,
+    )
 
     def on_message(c, userdata, msg):
+        if msg.topic == HA_STATUS_TOPIC:
+            if getattr(msg, "retain", False):
+                return
+            if len(msg.payload) > MAX_CMD_PAYLOAD_BYTES:
+                return
+            status_payload = msg.payload.decode("utf-8", errors="ignore").strip().lower()
+            if status_payload == "online" and on_ha_birth is not None:
+                print("[MQTT] Home Assistant online (birth message), obnovuji Auto-Discovery a stavy...")
+                on_ha_birth(c)
+            return
         if getattr(msg, "retain", False):
             print(f"[MQTT][SEC] Ignoruji retainovaný příkaz na topicu {msg.topic}.")
             return
@@ -476,40 +829,8 @@ def build_command_handler(
             return
 
         action = msg.topic[len(prefix):]
-        payload = msg.payload.decode("utf-8", errors="ignore").strip().lower()
-
-        item = None
-        if action == "climate_mode":
-            if payload in ("heat", "off"):
-                item = ("climate_mode", payload)
-            else:
-                return
-        elif action in ("nacist_teploty", "nacist_parametry"):
-            if payload != "press":
-                return
-            now_m = clock()
-            if (now_m - last_macro_time.get(action, -MACRO_DEBOUNCE_SECONDS)) < MACRO_DEBOUNCE_SECONDS:
-                return
-            last_macro_time[action] = now_m
-            item = (action, None)
-        elif action in BUTTONS:
-            if not allow_raw_buttons:
-                print(f"[MQTT][SEC] Příkaz '{action}' zamítnut (allow_raw_buttons=false).")
-                return
-            if payload != "press":
-                return
-            item = (action, None)
-        else:
-            return
-
-        try:
-            cmd_queue.put_nowait(item)
-            if action == "climate_mode":
-                print(f"[MQTT] Požadavek Climate režim: {payload}")
-            else:
-                print(f"[MQTT] Příkaz do fronty: {action}")
-        except queue.Full:
-            print(f"[MQTT][SEC] Fronta příkazů je plná (max {cmd_queue.maxsize}), příkaz '{action}' zahozen.")
+        raw_payload = msg.payload.decode("utf-8", errors="ignore").strip()
+        dispatch(action, raw_payload, source="mqtt")
 
     return on_message
 
@@ -523,9 +844,26 @@ def create_mqtt_client(
     mqtt_connected: threading.Event,
     need_availability_sync: threading.Event,
     stop_event: threading.Event,
+    need_state_resync: threading.Event | None = None,
+    on_rejected_param=None,
+    dispatcher=None,
 ):
     base_topic = cfg["base_topic"]
-    on_message = build_command_handler(cfg, cmd_queue)
+
+    def on_ha_birth(c):
+        publish_discovery(c, cfg, lang, availability_topic)
+        need_availability_sync.set()
+        if need_state_resync is not None:
+            need_state_resync.set()
+
+    on_message = build_command_handler(
+        cfg,
+        cmd_queue,
+        lang=lang,
+        on_ha_birth=on_ha_birth,
+        on_rejected_param=on_rejected_param,
+        dispatcher=dispatcher,
+    )
 
     if hasattr(mqtt, "CallbackAPIVersion"):
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -534,6 +872,7 @@ def create_mqtt_client(
             if reason_code == 0:
                 print(f"[MQTT] Úspěšně připojeno k {cfg['mqtt_host']}:{cfg['mqtt_port']}")
                 c.subscribe(f"{base_topic}/cmd/+", qos=1)
+                c.subscribe(HA_STATUS_TOPIC, qos=1)
                 publish_discovery(c, cfg, lang, availability_topic)
                 mqtt_connected.set()
                 need_availability_sync.set()
@@ -551,6 +890,7 @@ def create_mqtt_client(
             if rc == 0:
                 print(f"[MQTT] Úspěšně připojeno k {cfg['mqtt_host']}:{cfg['mqtt_port']}")
                 c.subscribe(f"{base_topic}/cmd/+", qos=1)
+                c.subscribe(HA_STATUS_TOPIC, qos=1)
                 publish_discovery(c, cfg, lang, availability_topic)
                 mqtt_connected.set()
                 need_availability_sync.set()
@@ -612,14 +952,17 @@ def main() -> int:
 
     # 2. Jednorázové využití SUPERVISOR_TOKEN při startu a okamžité odstranění z prostředí
     supervisor_token = os.environ.pop("SUPERVISOR_TOKEN", None)
+    running_under_supervisor = bool(supervisor_token)
     try:
         lang, lang_source = resolve_language(cfg["language"], supervisor_token=supervisor_token)
+        local_tz, tz_source = resolve_timezone(supervisor_token=supervisor_token)
         resolve_supervisor_mqtt(cfg, supervisor_token)
     finally:
         supervisor_token = None
 
     tr = get_translations(lang)
     print(f"[LANG] Aktivní jazyk entit: {lang} (zdroj: {lang_source})")
+    print(f"[TIME] Aktivní časové pásmo: {tz_source}")
 
     # 3. Příprava TLS kontextu (načtení volitelného CA souboru z /ssl ještě před drop_privileges)
     try:
@@ -628,14 +971,17 @@ def main() -> int:
         print(f"[SEC] Kritická chyba inicializace TLS: {exc}", file=sys.stderr)
         return 1
 
-    # 4. Zjištění GID sériového portu a snížení oprávnění na neprivilegovaného uživatele
-    extra_gids, needs_early_open = inspect_serial_permissions(cfg["serial_port"])
+    # 4. Zjištění GID sériového portu (jen pro lokální /dev/...) a snížení oprávnění na neprivilegovaného uživatele
+    extra_gids: set[int] = set()
+    needs_early_open = False
     ser = None
-    if needs_early_open:
-        try:
-            ser = serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=1)
-        except (serial.SerialException, OSError) as exc:
-            print(f"[RS485] Varování: nelze předem otevřít {cfg['serial_port']} ({exc}).")
+    if not cfg.get("serial_url"):
+        extra_gids, needs_early_open = inspect_serial_permissions(cfg["serial_port"])
+        if needs_early_open:
+            try:
+                ser = open_serial_connection(cfg)
+            except (serial.SerialException, OSError) as exc:
+                print(f"[RS485] Varování: nelze předem otevřít {cfg['serial_port']} ({exc}).")
 
     try:
         drop_privileges("appuser", extra_gids=extra_gids)
@@ -649,10 +995,57 @@ def main() -> int:
     availability_topic = f"{base_topic}/availability"
     debug = cfg["debug"]
     auto_refresh_minutes = cfg["auto_refresh_minutes"]
+    conn_label = cfg["serial_url"] if cfg.get("serial_url") else cfg["serial_port"]
 
     cmd_queue: queue.Queue = queue.Queue(maxsize=CMD_QUEUE_MAXSIZE)
     mqtt_connected = threading.Event()
     need_availability_sync = threading.Event()
+    need_state_resync = threading.Event()
+    rejected_params_lock = threading.Lock()
+    rejected_params: set[str] = set()
+
+    def on_rejected_param(param_key: str) -> None:
+        with rejected_params_lock:
+            rejected_params.add(param_key)
+
+    cmd_dispatcher = build_command_dispatcher(
+        cfg,
+        cmd_queue,
+        lang=lang,
+        on_rejected_param=on_rejected_param,
+    )
+
+    web_state = WebUIState(
+        tr=tr,
+        config_info={
+            "version": ADDON_VERSION,
+            "allow_raw_buttons": cfg["allow_raw_buttons"],
+            "allow_parameter_write": cfg["allow_parameter_write"],
+            "enable_water_heater": cfg["enable_water_heater"],
+            "panel_address": cfg["panel_address"],
+            "strict_crc": cfg["strict_crc"],
+            "lang": lang,
+            "tuv_label": cfg["tuv_sensor_name"] or tr["sensors"]["teplota_tuv"],
+            "connection": conn_label,
+        },
+    )
+    web_server: WebUIServer | None = None
+    if cfg.get("enable_web_ui", True):
+        bind_host = "0.0.0.0" if running_under_supervisor else "127.0.0.1"
+        allowed_ips = HA_INGRESS_ALLOWED_IPS if running_under_supervisor else None
+        try:
+            web_server = WebUIServer(
+                state=web_state,
+                dispatch_command=lambda action, val: cmd_dispatcher(action, val, source="web"),
+                bind_host=bind_host,
+                port=DEFAULT_INGRESS_PORT,
+                allowed_ips=allowed_ips,
+            )
+            web_server.start()
+            print(f"[WEB] Ingress Web UI běží na http://{bind_host}:{web_server.server_port}/")
+        except OSError as exc:
+            web_server = None
+            print(f"[WEB] Varování: nelze spustit Ingress Web UI ({exc}), pokračuji bez webového rozhraní.")
 
     client = create_mqtt_client(
         cfg=cfg,
@@ -663,11 +1056,21 @@ def main() -> int:
         mqtt_connected=mqtt_connected,
         need_availability_sync=need_availability_sync,
         stop_event=stop_event,
+        need_state_resync=need_state_resync,
+        on_rejected_param=on_rejected_param,
+        dispatcher=cmd_dispatcher,
     )
     if client is None:
+        if web_server is not None:
+            web_server.stop()
         if ser is not None and ser.is_open:
             ser.close()
         return 0
+
+    btn_idle, active_buttons = build_button_packets(cfg["panel_address"])
+    tx_line_id = cfg["panel_address"]
+    strict_crc = cfg["strict_crc"]
+    rs485_diag = Rs485Diagnostics(window_size=200)
 
     buf = bytearray()
     last_published: dict = {}
@@ -677,8 +1080,31 @@ def main() -> int:
     availability_published: str | None = None
     last_valid_frame_at = 0.0
     debug_logged_lines: set[int] = set()
+    debug_crc_logged: set[int] = set()
+    last_debug_status_byte: int | None = None
+    last_debug_snapshot = None
+    last_web_snapshot = None
+    last_web_status_byte: int | None = None
+    page_raw_payloads: dict[int, bytes] = {}
     button_pressed = False
+    hw_alarm_active = False
+    lcd_alarm_res = None
+    last_numeric_tuv_target = 50
+    last_op_state = ""
+    last_op_result = ""
+    last_rs485_stats_publish = 0.0
+    last_web_mqtt_online: bool | None = None
 
+    preset_ctrl = PresetModeController()
+    param_write_ctrl = ParameterWriteController()
+    time_sync_ctrl = TimeSyncController()
+    suppress_lcd_preview = False
+    auto_params_pending = bool(cfg["auto_read_params_on_start"])
+    auto_params_at = time.monotonic() + 35.0
+    auto_time_sync_threshold = int(cfg["auto_time_sync_threshold_minutes"])
+    drift_exceeded_since: float | None = None
+    next_auto_time_sync_allowed = 0.0
+    last_drift_check_at = 0.0
     nav_state = "IDLE"
     wait_until = 0.0
     press_count = 0
@@ -692,6 +1118,7 @@ def main() -> int:
     params_step = 0
     params_same_count = 0
     params_last_snapshot = None
+    params_step_sent_at = 0.0
     PARAMS_MAX_STEPS = 30
 
     # Aktuální 4 řádky displeje + ověření stability (2 shodné snímky po sobě proti promíchání řádků)
@@ -707,6 +1134,7 @@ def main() -> int:
     def set_availability(online: bool, force: bool = False) -> None:
         nonlocal availability_published
         state = "online" if online else "offline"
+        web_state.update(rs485_online=online, mqtt_online=mqtt_connected.is_set())
         if mqtt_connected.is_set() and (force or availability_published != state):
             client.publish(availability_topic, state, qos=1, retain=True)
             availability_published = state
@@ -716,6 +1144,7 @@ def main() -> int:
         if value is not None and last_published.get(key) != value:
             client.publish(f"{base_topic}/{key}", str(value), retain=True)
             last_published[key] = value
+            web_state.set_value(key, value)
             print(f"[MQTT] {key} = {value}")
 
     def send_confirmed(key: str, value) -> bool:
@@ -726,6 +1155,69 @@ def main() -> int:
             return True
         return False
 
+    def republish_state(key: str) -> None:
+        if key in last_published:
+            client.publish(f"{base_topic}/{key}", str(last_published[key]), retain=True)
+
+    def republish_param_state(param_key: str) -> None:
+        republish_state(param_key)
+        if param_key == "pozadovana_teplota_kotle_ut":
+            republish_state("zadana_teplota")
+        elif param_key == "teplota_vypnuti_cerpadla_tuv":
+            republish_state("teplota_vypnuti_cerpadla_tuv_num")
+            republish_state("water_heater_mode")
+
+    def publish_param_write_result(param_key: str, final_val: int | None, final_is_off: bool) -> None:
+        nonlocal last_numeric_tuv_target
+        if param_key == "teplota_vypnuti_cerpadla_tuv":
+            if final_is_off:
+                send(param_key, tr["off_label"])
+                send("teplota_vypnuti_cerpadla_tuv_num", "None")
+                send("water_heater_mode", "off")
+            elif final_val is not None:
+                last_numeric_tuv_target = final_val
+                send(param_key, f"{final_val} °C")
+                send("teplota_vypnuti_cerpadla_tuv_num", final_val)
+                send("water_heater_mode", "eco")
+        elif param_key == "teplota_zapnuti_cerpadla_ut":
+            send(param_key, "None" if final_is_off else final_val)
+        elif param_key == "pozadovana_teplota_kotle_ut":
+            if final_val is not None:
+                send(param_key, final_val)
+                send("zadana_teplota", final_val)
+        else:
+            send(param_key, 0 if final_is_off else final_val)
+
+    def set_operation(state_code: str, detail: str = "", last_result: str | None = None) -> None:
+        nonlocal last_op_state, last_op_result
+        if last_result is not None:
+            last_op_result = last_result
+        label = tr["operation_states"].get(state_code, state_code)
+        op_info = {
+            "state": state_code,
+            "label": label,
+            "detail": detail,
+            "last_result": last_op_result,
+        }
+        send("stav_operace", label)
+        send("stav_operace_attributes", json.dumps(op_info, ensure_ascii=False))
+        web_state.update(operation=op_info)
+        if state_code != last_op_state or last_result is not None:
+            msg = f"{label}" + (f" – {detail}" if detail else "") + (f" | {last_result}" if last_result else "")
+            web_state.append_diag("OP", msg)
+            last_op_state = state_code
+
+    def publish_rs485_stats(force: bool = False) -> None:
+        nonlocal last_rs485_stats_publish
+        now_s = time.monotonic()
+        if not force and (now_s - last_rs485_stats_publish) < 10.0:
+            return
+        last_rs485_stats_publish = now_s
+        attrs = rs485_diag.to_attributes(strict_crc=strict_crc, connection=conn_label)
+        send("rs485_kvalita", attrs["quality_pct"])
+        send("rs485_kvalita_attributes", json.dumps(attrs, ensure_ascii=False))
+        web_state.update(rs485_stats=attrs)
+
     def write_rs485(packet: bytes, is_button_press: bool) -> None:
         nonlocal button_pressed
         ser.write(packet)
@@ -733,111 +1225,65 @@ def main() -> int:
         button_pressed = is_button_press
 
     def parse_menu_page(snapshot: tuple[str, str, str, str]) -> None:
-        l0, l1, l2, l3 = snapshot
-        title = f"{l0} {l1} {l2}".lower()
+        nonlocal last_numeric_tuv_target
+        for key, value in parse_menu_values(snapshot, tr).items():
+            send(key, value)
+            if key == "teplota_vypnuti_cerpadla_tuv":
+                num_val = extract_numeric_param_value(key, value)
+                if num_val is not None:
+                    last_numeric_tuv_target = num_val
+                    send("teplota_vypnuti_cerpadla_tuv_num", num_val)
+                    send("water_heater_mode", "eco")
+                else:
+                    send("teplota_vypnuti_cerpadla_tuv_num", "None")
+                    send("water_heater_mode", "off")
 
-        if "nastaveni" in title and "casu" in title:
-            m = re.search(r"\d{1,2}:\d{2}\s+([A-Za-z]{2})", l3)
-            if m:
-                day_code = m.group(1).upper()
-                send("den_v_tydnu", tr["day_names"].get(day_code, day_code))
-
-        elif "servisni" in title and "nastaveni" in title:
-            if l3.lower().startswith("v"):
-                fw = f"{l3} ({l2})" if l2 else l3
-                send("verze_fw", fw)
-
-        elif "teplota" in title and "vypnuti" in title and "regulatoru" in title:
-            m = re.search(r"(\d+)\s*°C", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
-                    send("teplota_vypnuti_regulatoru", val)
-
-        elif "otacky" in title and "ventilatoru" in title and "dozoru" in title:
-            m = re.search(r"(\d+)\s*%", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
-                    send("otacky_ventilatoru_dozor", val)
-
-        elif "otacky" in title and "ventilatoru" in title and "dozoru" not in title:
-            m = re.search(r"(\d+)\s*%", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
-                    send("otacky_ventilatoru", val)
-
-        elif "doba" in title and "prestavky" in title and "ventilatoru" in title:
-            m = re.search(r"(\d+)\s*min", l3, re.IGNORECASE)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, DURATION_MIN, DURATION_MAX):
-                    send("doba_prestavky_ventilatoru", val)
-
-        elif "doba" in title and "profouknuti" in title and "ventilatoru" in title:
-            m = re.search(r"(\d+)\s*s$", l3, re.IGNORECASE)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, DURATION_MIN, DURATION_MAX):
-                    send("doba_profouknuti_ventilatoru", val)
-
-        elif "nasobek" in title and "podavani" in title:
-            m = re.fullmatch(r"\d+", l3)
-            if m:
-                val = int(l3)
-                if _in_range(val, MULTIPLIER_MIN, MULTIPLIER_MAX):
-                    send("nasobek_podavani", val)
-
-        elif "doba" in title and "mezi" in title and "podavanim" in title:
-            m = re.search(r"(\d+)m\s*:\s*(\d+)s", l3, re.IGNORECASE)
-            if m:
-                total_sec = int(m.group(1)) * 60 + int(m.group(2))
-                if _in_range(total_sec, DURATION_MIN, DURATION_MAX):
-                    send("doba_mezi_podavanim", total_sec)
-
-        elif "doba" in title and "podavani" in title and "mezi" not in title:
-            m = re.search(r"(\d+)\s*s$", l3, re.IGNORECASE)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, DURATION_MIN, DURATION_MAX):
-                    send("doba_podavani", val)
-
-        elif "t.u.v." in title and "vyp" in title:
-            if l3 == "VYP":
-                send("teplota_vypnuti_cerpadla_tuv", tr["off_label"])
-            elif "°C" in l3:
-                m = re.search(r"(\d+)\s*°C", l3)
-                if m and _in_range(int(m.group(1)), TARGET_TEMP_MIN, TARGET_TEMP_MAX):
-                    send("teplota_vypnuti_cerpadla_tuv", l3)
-
-        elif "teplota" in title and "zapnuti" in title and "cerpadla" in title:
-            m = re.search(r"(\d+)\s*°C", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
-                    send("teplota_zapnuti_cerpadla_ut", val)
-
-        elif "ekonomicka" in title and "korekce" in title:
-            m = re.search(r"(-?\d+)\s*°C", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, CORRECTION_MIN, CORRECTION_MAX):
-                    send("ekonomicka_korekce", val)
-
-        elif "nocni" in title and "korekce" in title:
-            m = re.search(r"(-?\d+)\s*°C", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, CORRECTION_MIN, CORRECTION_MAX):
-                    send("nocni_korekce", val)
-
-        elif "pozadovana" in title and "teplota" in title and "kotle" in title:
-            m = re.search(r"(\d+)\s*°C", l3)
-            if m:
-                val = int(m.group(1))
-                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
-                    send("pozadovana_teplota_kotle_ut", val)
+    def publish_combined_alarm() -> None:
+        if lcd_alarm_res is not None and lcd_alarm_res.active:
+            send("alarm", "ON")
+            send("alarm_typ", tr["alarm_types"].get(lcd_alarm_res.code, lcd_alarm_res.code))
+            send("porucha_cidla", "ON" if lcd_alarm_res.sensor_fault else "OFF")
+            send(
+                "porucha_cidla_detail",
+                tr["sensor_faults"].get(lcd_alarm_res.sensor_code, lcd_alarm_res.sensor_code),
+            )
+            attrs_json = json.dumps(
+                {
+                    "code": lcd_alarm_res.code,
+                    "sensor": lcd_alarm_res.sensor_code,
+                    "raw_text": lcd_alarm_res.raw_text,
+                },
+                ensure_ascii=False,
+            )
+            send("alarm_attributes", attrs_json)
+        elif hw_alarm_active:
+            send("alarm", "ON")
+            send("alarm_typ", tr["alarm_types"]["generic_alarm"])
+            send("porucha_cidla", "OFF")
+            send("porucha_cidla_detail", tr["sensor_faults"]["none"])
+            attrs_json = json.dumps(
+                {
+                    "code": "generic_alarm",
+                    "sensor": "none",
+                    "raw_text": "HW_ALARM_LED",
+                },
+                ensure_ascii=False,
+            )
+            send("alarm_attributes", attrs_json)
+        elif lcd_alarm_res is not None:
+            send("alarm", "OFF")
+            send("alarm_typ", tr["alarm_types"]["none"])
+            send("porucha_cidla", "OFF")
+            send("porucha_cidla_detail", tr["sensor_faults"]["none"])
+            attrs_json = json.dumps(
+                {
+                    "code": "none",
+                    "sensor": "none",
+                    "raw_text": "",
+                },
+                ensure_ascii=False,
+            )
+            send("alarm_attributes", attrs_json)
 
     def update_climate_states() -> None:
         is_on = last_published.get("kotel_zapnuty")
@@ -849,23 +1295,48 @@ def main() -> int:
         else:
             send("climate_mode", "heat")
             vent_on = last_published.get("ventilator") == "ON"
-            stav = str(last_published.get("stav_kotle", "")).lower()
-            is_heating = vent_on or any(w in stav for w in ("regulac", "topen", "roztop", "heat", "regul"))
+            stav = str(last_published.get("stav_kotle", ""))
+            is_heating = vent_on or is_boiler_heating_state(stav)
             send("climate_action", "heating" if is_heating else "idle")
 
     auto_info = f"každých {auto_refresh_minutes} min" if refresh_interval > 0 else "vypnuto"
     debug_info = "ZAPNUT" if debug else "vypnut"
     raw_btn_info = "povolena" if cfg["allow_raw_buttons"] else "zakázána"
+    write_info = "povolen" if cfg["allow_parameter_write"] else "zakázán"
+    crc_info = "přísné" if strict_crc else "pasivní (debug)"
+    auto_params_info = "zapnuto" if auto_params_pending else "vypnuto"
+    time_sync_info = f"práh {auto_time_sync_threshold} min" if auto_time_sync_threshold > 0 else "jen ručně"
     print(
-        f"Kovarson Panda -> MQTT běží na {cfg['serial_port']} ({cfg['baud_rate']} baud), "
-        f"auto-načítání teplot: {auto_info}, surová tlačítka: {raw_btn_info}, debug: {debug_info}"
+        f"Kovarson Panda v{ADDON_VERSION} -> MQTT běží na {conn_label} ({cfg['baud_rate']} baud), "
+        f"adresa panelu: {tx_line_id}, CRC-8: {crc_info}, "
+        f"auto-načítání teplot: {auto_info}, auto-parametry po startu: {auto_params_info}, "
+        f"auto-sync času: {time_sync_info}, "
+        f"surová tlačítka: {raw_btn_info}, zápis parametrů: {write_info}, debug: {debug_info}"
     )
+    set_operation("idle")
+    publish_rs485_stats(force=True)
 
     try:
         while not stop_event.is_set():
             now = time.monotonic()
 
-            if need_availability_sync.is_set():
+            cur_mqtt_online = mqtt_connected.is_set()
+            if cur_mqtt_online != last_web_mqtt_online:
+                last_web_mqtt_online = cur_mqtt_online
+                web_state.update(mqtt_online=cur_mqtt_online)
+
+            with rejected_params_lock:
+                pending_rejects = list(rejected_params)
+                rejected_params.clear()
+            for rkey in pending_rejects:
+                republish_param_state(rkey)
+
+            if need_state_resync.is_set() and mqtt_connected.is_set():
+                need_state_resync.clear()
+                set_availability(rs485_online, force=True)
+                for k, v in list(last_published.items()):
+                    client.publish(f"{base_topic}/{k}", str(v), retain=True)
+            elif need_availability_sync.is_set():
                 need_availability_sync.clear()
                 set_availability(rs485_online, force=True)
 
@@ -874,19 +1345,21 @@ def main() -> int:
                 set_availability(False)
                 print("[RS485] Varování: více než 60 s bez platného rámce, označuji zařízení jako offline.")
 
-            # Otevření / znovupřipojení sériového portu s backoffem
+            publish_rs485_stats(force=False)
+
+            # Otevření / znovupřipojení sériového portu (nebo TCP/RFC2217 URL) s backoffem
             if ser is None or not ser.is_open:
                 try:
-                    ser = serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=1)
+                    ser = open_serial_connection(cfg)
                     serial_retry_delay = 2.0
                     buf.clear()
                     stable_filter.reset()
-                    print(f"[RS485] Sériový port {cfg['serial_port']} otevřen.")
+                    print(f"[RS485] Spojení {conn_label} otevřeno.")
                 except (serial.SerialException, OSError) as exc:
                     if rs485_online:
                         rs485_online = False
                         set_availability(False)
-                    print(f"[RS485] Nelze otevřít {cfg['serial_port']} ({exc}), další pokus za {int(serial_retry_delay)} s...")
+                    print(f"[RS485] Nelze otevřít {conn_label} ({exc}), další pokus za {int(serial_retry_delay)} s...")
                     if stop_event.wait(serial_retry_delay):
                         break
                     serial_retry_delay = min(serial_retry_delay * 2.0, 30.0)
@@ -905,37 +1378,48 @@ def main() -> int:
                 params_same_count = 0
                 params_last_snapshot = None
                 nav_state = "PARAMS_SEND_DOWN"
-            elif nav_state == "PARAMS_WAIT_PAGE" and now >= wait_until:
-                current_snap = stable_snapshot if stable_snapshot is not None else prev_snapshot
-                if debug:
-                    print(f"[DEBUG][PARAMS] Krok {params_step + 1}: {current_snap}")
-                if stable_snapshot is not None:
-                    parse_menu_page(stable_snapshot)
+            elif nav_state == "PARAMS_WAIT_PAGE":
+                early_ready = (
+                    stable_snapshot is not None
+                    and stable_snapshot != params_last_snapshot
+                    and now >= params_step_sent_at + 0.35
+                )
+                if now >= wait_until or early_ready:
+                    current_snap = stable_snapshot if stable_snapshot is not None else prev_snapshot
+                    if debug:
+                        print(f"[DEBUG][PARAMS] Krok {params_step + 1}: {current_snap}")
+                    if stable_snapshot is not None:
+                        parse_menu_page(stable_snapshot)
 
-                if current_snap is not None and current_snap == params_last_snapshot:
-                    params_same_count += 1
-                elif current_snap is not None:
-                    params_same_count = 0
-                    params_last_snapshot = current_snap
-                    params_step += 1
-                else:
-                    params_same_count += 1
+                    if current_snap is not None and current_snap == params_last_snapshot:
+                        params_same_count += 1
+                    elif current_snap is not None:
+                        params_same_count = 0
+                        params_last_snapshot = current_snap
+                        params_step += 1
+                    else:
+                        params_same_count += 1
 
-                # Konec menu po návratu na hlavní obrazovku nebo po 2 stejných stránkách za sebou
-                if (params_step > 1 and is_main_screen) or (params_same_count >= 2) or (params_step >= PARAMS_MAX_STEPS):
-                    print(f"[RS485] Makro: načítání parametrů dokončeno ({params_step} stránek).")
-                    if is_main_screen:
-                        nav_state = "IDLE"
+                    # Konec menu po návratu na hlavní obrazovku nebo po 2 stejných stránkách za sebou
+                    if (params_step > 1 and is_main_screen) or (params_same_count >= 2) or (params_step >= PARAMS_MAX_STEPS):
+                        summary_msg = f"Načítání parametrů dokončeno ({params_step} stránek)."
+                        print(f"[RS485] Makro: {summary_msg}")
+                        if is_main_screen:
+                            nav_state = "IDLE"
+                            suppress_lcd_preview = False
+                            set_operation("idle", last_result=summary_msg)
+                        else:
+                            press_count = 0
+                            return_retries = 0
+                            nav_state = "SEND_HOME_END"
                     else:
                         press_count = 0
-                        return_retries = 0
-                        nav_state = "SEND_HOME_END"
-                else:
-                    press_count = 0
-                    nav_state = "PARAMS_SEND_DOWN"
+                        nav_state = "PARAMS_SEND_DOWN"
             elif nav_state == "VERIFY_HOME":
                 if is_main_screen:
                     nav_state = "IDLE"
+                    suppress_lcd_preview = False
+                    set_operation("idle", last_result="Dokončeno")
                 elif now >= wait_until:
                     if return_retries < 4:
                         return_retries += 1
@@ -943,12 +1427,106 @@ def main() -> int:
                         print(f"[RS485] Makro: displej se nevrátil, opakuji DOMŮ ({return_retries}/4)...")
                         nav_state = "SEND_HOME_END"
                     else:
-                        print("[RS485] Makro: nepodařilo se potvrdit návrat na hlavní obrazovku.")
+                        msg = "Nepodařilo se potvrdit návrat na hlavní obrazovku."
+                        print(f"[RS485] Makro: {msg}")
                         nav_state = "IDLE"
+                        suppress_lcd_preview = False
+                        set_operation("idle", last_result=msg)
+            elif nav_state == "PRESET_MODE":
+                preset_outcome = preset_ctrl.tick(now, is_main_screen, last_published.get("rezim_kod"))
+                if preset_outcome is not None:
+                    if preset_ctrl.last_message:
+                        print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                    if preset_outcome == "aborted":
+                        republish_state("rezim")
+                    nav_state = "IDLE"
+                    suppress_lcd_preview = False
+                    set_operation("idle", last_result=preset_ctrl.last_message)
+            elif nav_state == "PARAM_WRITE":
+                write_outcome = param_write_ctrl.tick(now, is_main_screen, stable_snapshot, tr)
+                if write_outcome is not None:
+                    pkey = param_write_ctrl.last_param_key
+                    if param_write_ctrl.last_message:
+                        print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                    if write_outcome == "done" and pkey:
+                        publish_param_write_result(pkey, param_write_ctrl.final_value, param_write_ctrl.final_is_off)
+                    elif write_outcome == "aborted" and pkey:
+                        republish_param_state(pkey)
+                    nav_state = "IDLE"
+                    suppress_lcd_preview = False
+                    set_operation("idle", last_result=param_write_ctrl.last_message)
+            elif nav_state == "TIME_SYNC":
+                sync_outcome = time_sync_ctrl.tick(now, is_main_screen, stable_snapshot, datetime.now(local_tz))
+                if sync_outcome is not None:
+                    if time_sync_ctrl.last_message:
+                        print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                    cooldown = AUTO_TIME_SYNC_SUCCESS_COOLDOWN if sync_outcome == "done" else AUTO_TIME_SYNC_RETRY_COOLDOWN
+                    next_auto_time_sync_allowed = now + cooldown
+                    drift_exceeded_since = None
+                    nav_state = "IDLE"
+                    suppress_lcd_preview = False
+                    set_operation("idle", last_result=time_sync_ctrl.last_message)
 
-            # Plánovač automatického načítání teplot (s pojistkou proti rušení menu)
+            # Periodická aktualizace odchylky času kotle (i když se minuta kotle nezměnila)
+            if (now - last_drift_check_at) >= 5.0 and rs485_online and is_main_screen and "cas_kotle" in last_published:
+                last_drift_check_at = now
+                now_dt_check = datetime.now(local_tz)
+                drift = compute_clock_drift_minutes(last_published["cas_kotle"], now_dt_check)
+                if drift is not None:
+                    send("odchylka_casu_kotle", drift)
+
+            # Automatická synchronizace času kotle při trvalé odchylce >= práh
+            if auto_time_sync_threshold > 0 and rs485_online and nav_state == "IDLE" and cmd_queue.empty():
+                now_dt_sync = datetime.now(local_tz)
+                cur_drift = last_published.get("odchylka_casu_kotle")
+                expected_day = tr["day_names"].get(DAY_KEYS_ORDER[now_dt_sync.weekday()])
+                day_mismatch = (
+                    "den_v_tydnu" in last_published
+                    and last_published["den_v_tydnu"] != expected_day
+                )
+                needs_sync = (
+                    isinstance(cur_drift, int) and abs(cur_drift) >= auto_time_sync_threshold
+                ) or day_mismatch
+                if needs_sync:
+                    if drift_exceeded_since is None:
+                        drift_exceeded_since = now
+                    elif (
+                        (now - drift_exceeded_since) >= AUTO_TIME_SYNC_CONFIRM_SECONDS
+                        and now >= next_auto_time_sync_allowed
+                        and is_main_screen
+                        and last_published.get("alarm") != "ON"
+                        and 5 <= now_dt_sync.second <= 45
+                    ):
+                        print(
+                            f"[AUTO] Odchylka času kotle ({cur_drift} min, nesoulad dne: {day_mismatch}) "
+                            f"překročila práh {auto_time_sync_threshold} min, spouštím synchronizaci..."
+                        )
+                        try:
+                            cmd_queue.put_nowait(("synchronizovat_cas", "auto"))
+                        except queue.Full:
+                            pass
+                        drift_exceeded_since = None
+                else:
+                    drift_exceeded_since = None
+
+            # Jednorázové automatické načtení parametrů kotle po startu
+            if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
+                if last_published.get("alarm") == "ON" or not is_main_screen:
+                    auto_params_at = now + 60.0
+                else:
+                    print("[AUTO] Spouštím jednorázové načtení parametrů kotle po startu...")
+                    try:
+                        cmd_queue.put_nowait(("nacist_parametry", "auto"))
+                    except queue.Full:
+                        pass
+                    auto_params_pending = False
+
+            # Plánovač automatického načítání teplot (s pojistkou proti rušení menu a při aktivním alarmu)
             if refresh_interval > 0 and now >= next_auto_refresh and nav_state == "IDLE" and cmd_queue.empty():
-                if is_main_screen and rs485_online:
+                if last_published.get("alarm") == "ON":
+                    print("[AUTO] Aktivní alarm kotle, odkládám automatické načítání teplot o 60 s.")
+                    next_auto_refresh = now + 60.0
+                elif is_main_screen and rs485_online:
                     print(f"[AUTO] Spouštím automatické načtení teplot (další za {auto_refresh_minutes} min)...")
                     try:
                         cmd_queue.put_nowait(("nacist_teploty", "auto"))
@@ -969,10 +1547,17 @@ def main() -> int:
                     pass
                 ser = None
                 nav_state = "IDLE"
+                preset_ctrl.reset()
+                param_write_ctrl.reset()
+                time_sync_ctrl.reset()
+                suppress_lcd_preview = False
                 button_pressed = False
                 is_main_screen = False
                 buf.clear()
                 stable_filter.reset()
+                rs485_diag.record_reconnect()
+                publish_rs485_stats(force=True)
+                set_operation("idle", last_result="Chyba čtení RS485")
                 if rs485_online:
                     rs485_online = False
                     set_availability(False)
@@ -987,6 +1572,23 @@ def main() -> int:
                 line_id = frame[1]
 
                 if 0 <= line_id <= 5 and frame[3] == (0x90 + line_id):
+                    crc_ok, calc_full, calc_no_sync = verify_incoming_frame_crc(frame)
+                    rs485_diag.record_frame(crc_ok)
+                    if not crc_ok:
+                        web_state.append_diag(
+                            "CRC",
+                            f"line={line_id} rx=0x{frame[17]:02x} calc_full=0x{calc_full:02x} calc_no_sync=0x{calc_no_sync:02x}",
+                        )
+                    if debug and (line_id not in debug_crc_logged or not crc_ok):
+                        debug_crc_logged.add(line_id)
+                        print(
+                            f"[DEBUG][CRC] line={line_id} rx=0x{frame[17]:02x} "
+                            f"crc(0:17)=0x{calc_full:02x} crc(1:17)=0x{calc_no_sync:02x} ok={crc_ok}"
+                        )
+                    if strict_crc and not crc_ok:
+                        buf.clear()
+                        continue
+
                     last_valid_frame_at = time.monotonic()
                     if not rs485_online:
                         rs485_online = True
@@ -996,23 +1598,89 @@ def main() -> int:
                         debug_logged_lines.add(line_id)
                         print(f"[DEBUG][FRAME] Ukázkový rámec řádku {line_id}: {frame.hex(' ')}")
 
-                    # Vysílání v okně pro 3. displej (hned po paketu aa 02)
-                    if line_id == 2:
+                    # Vysílání v okně pro emulovaný displej (hned po paketu aa <tx_line_id>)
+                    if line_id == tx_line_id:
                         try:
                             if nav_state == "IDLE":
                                 if not cmd_queue.empty():
                                     action, arg = cmd_queue.get_nowait()
                                     if action == "climate_mode":
                                         pending_climate_mode = arg
+                                    elif action == "preset_mode":
+                                        if preset_ctrl.start(arg, is_main_screen, last_published.get("rezim_kod")):
+                                            print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                                            nav_state = "PRESET_MODE"
+                                            set_operation("switching_mode", detail=str(arg))
+                                        else:
+                                            print(f"[RS485] Climate: {preset_ctrl.last_message}")
+                                            set_operation("idle", last_result=preset_ctrl.last_message)
+                                    elif action == "water_heater_on":
+                                        if last_published.get("water_heater_mode") == "eco":
+                                            msg = "Bojler TUV je už aktivní (eco), přeskakuji."
+                                            print(f"[RS485] {msg}")
+                                            set_operation("idle", last_result=msg)
+                                        elif last_published.get("alarm") == "ON":
+                                            msg = "Zapnutí bojleru TUV zamítnuto (aktivní alarm kotle)."
+                                            print(f"[RS485][SEC] {msg}")
+                                            republish_param_state("teplota_vypnuti_cerpadla_tuv")
+                                            set_operation("idle", last_result=msg)
+                                        elif param_write_ctrl.start(
+                                            "teplota_vypnuti_cerpadla_tuv",
+                                            last_numeric_tuv_target,
+                                            is_main_screen,
+                                        ):
+                                            print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
+                                            nav_state = "PARAM_WRITE"
+                                            set_operation(
+                                                "writing_param",
+                                                detail=f"teplota_vypnuti_cerpadla_tuv={last_numeric_tuv_target}",
+                                            )
+                                        else:
+                                            print(f"[RS485] Bojler TUV: {param_write_ctrl.last_message}")
+                                            republish_param_state("teplota_vypnuti_cerpadla_tuv")
+                                            set_operation("idle", last_result=param_write_ctrl.last_message)
+                                    elif action == "set_param":
+                                        param_key, target_val = arg
+                                        if last_published.get("alarm") == "ON":
+                                            msg = f"Zápis parametru '{param_key}' zamítnut (aktivní alarm kotle)."
+                                            print(f"[RS485][SEC] {msg}")
+                                            republish_param_state(param_key)
+                                            set_operation("idle", last_result=msg)
+                                        elif param_write_ctrl.start(param_key, target_val, is_main_screen):
+                                            print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                                            nav_state = "PARAM_WRITE"
+                                            t_lbl = "VYP" if (target_val == 0 and WRITABLE_PARAMETERS[param_key].allow_off) else target_val
+                                            set_operation("writing_param", detail=f"{param_key}={t_lbl}")
+                                        else:
+                                            print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
+                                            republish_param_state(param_key)
+                                            set_operation("idle", last_result=param_write_ctrl.last_message)
+                                    elif action == "synchronizovat_cas":
+                                        if last_published.get("alarm") == "ON":
+                                            msg = "Synchronizace času zamítnuta (aktivní alarm kotle)."
+                                            print(f"[RS485][SEC] {msg}")
+                                            if arg == "auto":
+                                                next_auto_time_sync_allowed = time.monotonic() + AUTO_TIME_SYNC_RETRY_COOLDOWN
+                                            set_operation("idle", last_result=msg)
+                                        elif time_sync_ctrl.start(is_main_screen):
+                                            print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                                            suppress_lcd_preview = (arg == "auto")
+                                            nav_state = "TIME_SYNC"
+                                            set_operation("syncing_time", detail="auto" if arg == "auto" else "manual")
                                     elif action == "nacist_teploty":
                                         seen_temps.clear()
                                         press_count = 0
+                                        suppress_lcd_preview = (arg == "auto")
                                         if refresh_interval > 0:
                                             next_auto_refresh = time.monotonic() + refresh_interval
                                         if is_main_screen:
                                             nav_state = "SEND_UP"
+                                            set_operation("reading_temps", detail="auto" if arg == "auto" else "manual")
                                         elif arg != "auto":
                                             nav_state = "SEND_HOME_START"
+                                            set_operation("reading_temps", detail="manual")
+                                        else:
+                                            suppress_lcd_preview = False
                                     elif action == "nacist_parametry":
                                         print("[RS485] Makro: spouštím načítání parametrů kotle...")
                                         seen_temps.clear()
@@ -1020,23 +1688,27 @@ def main() -> int:
                                         params_same_count = 0
                                         params_last_snapshot = None
                                         press_count = 0
+                                        suppress_lcd_preview = (arg == "auto")
+                                        set_operation("reading_params", detail="auto" if arg == "auto" else "manual")
                                         if is_main_screen:
                                             nav_state = "PARAMS_SEND_DOWN"
                                         else:
                                             nav_state = "PARAMS_SEND_HOME_START"
-                                    elif action in BUTTONS:
+                                    elif action in active_buttons:
                                         if action == "zap_vyp":
                                             if time.monotonic() < power_cooldown_until:
                                                 print("[RS485] Ochranná prodleva vypínače aktivní, přeskakuji stisk.")
                                             else:
-                                                active_btn = (tr["buttons"][action], BUTTONS[action][1])
+                                                active_btn = (tr["buttons"][action], active_buttons[action][1])
                                                 press_count = 0
                                                 power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
                                                 nav_state = "SEND_SINGLE"
+                                                set_operation("button_press", detail=action)
                                         else:
-                                            active_btn = (tr["buttons"][action], BUTTONS[action][1])
+                                            active_btn = (tr["buttons"][action], active_buttons[action][1])
                                             press_count = 0
                                             nav_state = "SEND_SINGLE"
+                                            set_operation("button_press", detail=action)
 
                                 if nav_state == "IDLE" and pending_climate_mode is not None and time.monotonic() >= power_cooldown_until:
                                     current_state = last_published.get("kotel_zapnuty")
@@ -1049,7 +1721,7 @@ def main() -> int:
                                         current_on = current_state == "ON"
                                         want_on = pending_climate_mode == "heat"
                                         if current_on != want_on:
-                                            active_btn = (tr["buttons"]["zap_vyp"], BUTTONS["zap_vyp"][1])
+                                            active_btn = (tr["buttons"]["zap_vyp"], active_buttons["zap_vyp"][1])
                                             press_count = 0
                                             power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
                                             nav_state = "SEND_SINGLE"
@@ -1064,28 +1736,28 @@ def main() -> int:
                                     print(f"[RS485] Stisknuto: {active_btn[0]}")
                                     nav_state = "RELEASE_SINGLE"
                             elif nav_state == "SEND_HOME_START":
-                                write_rs485(BUTTONS["zpet"][1], True)
+                                write_rs485(active_buttons["zpet"][1], True)
                                 press_count += 1
                                 if press_count >= 2:
                                     print("[RS485] Makro: DOMŮ (reset obrazovky)")
                                     nav_state = "RELEASE_HOME_START"
                             elif nav_state == "RELEASE_HOME_START":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 wait_until = time.monotonic() + 0.4
                                 nav_state = "WAIT_HOME"
                             elif nav_state == "SEND_UP":
-                                write_rs485(BUTTONS["sipka_nahoru"][1], True)
+                                write_rs485(active_buttons["sipka_nahoru"][1], True)
                                 press_count += 1
                                 if press_count >= 2:
                                     print("[RS485] Makro: NAHORU")
                                     nav_state = "RELEASE_UP"
                             elif nav_state == "RELEASE_UP":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 nav_state = "WAIT_DATA"
                                 wait_until = time.monotonic() + 1.5
                             elif nav_state == "SEND_HOME_END":
                                 if seen_temps or not is_main_screen:
-                                    write_rs485(BUTTONS["zpet"][1], True)
+                                    write_rs485(active_buttons["zpet"][1], True)
                                     press_count += 1
                                     if press_count >= 2:
                                         if return_retries == 0 and seen_temps:
@@ -1095,33 +1767,62 @@ def main() -> int:
                                 else:
                                     print("[RS485] Makro: obrazovka se nepřepnula, ruším návrat.")
                                     nav_state = "IDLE"
+                                    suppress_lcd_preview = False
+                                    set_operation("idle", last_result="Obrazovka se nepřepnula")
                             elif nav_state == "RELEASE_HOME_END":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 wait_until = time.monotonic() + 0.35
                                 nav_state = "VERIFY_HOME"
                             elif nav_state == "RELEASE_SINGLE":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 nav_state = "IDLE"
+                                suppress_lcd_preview = False
+                                set_operation("idle", last_result=f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno")
                             elif nav_state == "PARAMS_SEND_HOME_START":
-                                write_rs485(BUTTONS["zpet"][1], True)
+                                write_rs485(active_buttons["zpet"][1], True)
                                 press_count += 1
                                 if press_count >= 2:
                                     nav_state = "PARAMS_RELEASE_HOME_START"
                             elif nav_state == "PARAMS_RELEASE_HOME_START":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 wait_until = time.monotonic() + 0.4
                                 nav_state = "PARAMS_WAIT_HOME"
                             elif nav_state == "PARAMS_SEND_DOWN":
-                                write_rs485(BUTTONS["sipka_dolu"][1], True)
+                                write_rs485(active_buttons["sipka_dolu"][1], True)
                                 press_count += 1
                                 if press_count >= 2:
                                     nav_state = "PARAMS_RELEASE_DOWN"
                             elif nav_state == "PARAMS_RELEASE_DOWN":
-                                write_rs485(BTN_IDLE, False)
+                                write_rs485(btn_idle, False)
                                 prev_snapshot = None
                                 stable_snapshot = None
-                                wait_until = time.monotonic() + 1.1
+                                params_step_sent_at = time.monotonic()
+                                wait_until = params_step_sent_at + 1.1
                                 nav_state = "PARAMS_WAIT_PAGE"
+                            elif nav_state == "PRESET_MODE":
+                                tx_action = preset_ctrl.next_tx_action(time.monotonic())
+                                if tx_action is not None:
+                                    btn_name, is_press = tx_action
+                                    if is_press:
+                                        write_rs485(active_buttons[btn_name][1], True)
+                                    else:
+                                        write_rs485(btn_idle, False)
+                            elif nav_state == "PARAM_WRITE":
+                                tx_action = param_write_ctrl.next_tx_action(time.monotonic())
+                                if tx_action is not None:
+                                    btn_name, is_press = tx_action
+                                    if is_press:
+                                        write_rs485(active_buttons[btn_name][1], True)
+                                    else:
+                                        write_rs485(btn_idle, False)
+                            elif nav_state == "TIME_SYNC":
+                                tx_action = time_sync_ctrl.next_tx_action(time.monotonic())
+                                if tx_action is not None:
+                                    btn_name, is_press = tx_action
+                                    if is_press:
+                                        write_rs485(active_buttons[btn_name][1], True)
+                                    else:
+                                        write_rs485(btn_idle, False)
                         except (serial.SerialException, OSError) as exc:
                             print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
                             try:
@@ -1130,9 +1831,17 @@ def main() -> int:
                                 pass
                             ser = None
                             nav_state = "IDLE"
+                            preset_ctrl.reset()
+                            param_write_ctrl.reset()
+                            time_sync_ctrl.reset()
+                            suppress_lcd_preview = False
                             button_pressed = False
+                            is_main_screen = False
                             buf.clear()
                             stable_filter.reset()
+                            rs485_diag.record_reconnect()
+                            publish_rs485_stats(force=True)
+                            set_operation("idle", last_result="Chyba zápisu RS485")
                             if rs485_online:
                                 rs485_online = False
                                 set_availability(False)
@@ -1140,24 +1849,43 @@ def main() -> int:
 
                     status_byte = frame[2]
                     payload = frame[5:17]
-                    text = "".join("°" if x == 3 else (chr(x) if 32 <= x <= 126 else " ") for x in payload).strip()
+                    text = decode_lcd_payload(payload)
 
-                    # 1. Stavové bity (diody na panelu) – ověřeny 2 shodnými rámci po sobě
+                    # 1. Stavové bity (všech 8 diod na panelu) – ověřeny 2 shodnými rámci po sobě
                     if stable_filter.confirm("_status_byte", status_byte):
-                        send("cerpadlo", "ON" if (status_byte & 0x04) else "OFF")
-                        send("ventilator", "ON" if (status_byte & 0x02) else "OFF")
-                        send("podavac", "ON" if (status_byte & 0x01) else "OFF")
+                        send("podavac", "ON" if (status_byte & STATUS_BIT_FEEDER) else "OFF")
+                        send("ventilator", "ON" if (status_byte & STATUS_BIT_FAN) else "OFF")
+                        send("cerpadlo", "ON" if (status_byte & STATUS_BIT_CH_PUMP) else "OFF")
+                        send("cerpadlo_tuv", "ON" if (status_byte & STATUS_BIT_DHW_PUMP) else "OFF")
+                        send("cerpadlo_podlahovky", "ON" if (status_byte & STATUS_BIT_FLOOR_PUMP) else "OFF")
+                        send("cerpadlo_cirkulace", "ON" if (status_byte & STATUS_BIT_CIRC_PUMP) else "OFF")
+                        send("pokojovy_termostat", "ON" if (status_byte & STATUS_BIT_THERMOSTAT) else "OFF")
+                        send("alarm_dioda", "ON" if (status_byte & STATUS_BIT_ALARM) else "OFF")
                         send("status_bajt", f"0x{status_byte:02x}")
+                        hw_alarm_active = bool(status_byte & STATUS_BIT_ALARM)
+                        publish_combined_alarm()
+                        if status_byte != last_web_status_byte:
+                            web_state.update(status_byte=status_byte)
+                            web_state.append_diag("STATUS", format_status_byte_diff(last_web_status_byte, status_byte))
+                            last_web_status_byte = status_byte
+                        if debug and status_byte != last_debug_status_byte:
+                            print(f"[DEBUG][STATUS] {format_status_byte_diff(last_debug_status_byte, status_byte)}")
+                            last_debug_status_byte = status_byte
                         update_climate_states()
 
                     # 2. Rozpoznání hlavní obrazovky + sestavení stabilního snímku stránky (L0..L3)
                     if line_id == 0:
                         page_lines.clear()
+                        page_raw_payloads.clear()
                         page_lines[0] = text
+                        page_raw_payloads[0] = payload
                         m_time = re.match(r"^(\d{1,2}:\d{2})\s+(.*)$", text)
                         if m_time:
                             is_main_screen = True
-                            send_confirmed("cas_kotle", m_time.group(1))
+                            if send_confirmed("cas_kotle", m_time.group(1)):
+                                drift = compute_clock_drift_minutes(m_time.group(1), datetime.now(local_tz))
+                                if drift is not None:
+                                    send("odchylka_casu_kotle", drift)
                             mode_code = m_time.group(2).strip()
                             if mode_code and stable_filter.confirm("rezim_kod", mode_code):
                                 send("rezim_kod", mode_code)
@@ -1166,10 +1894,40 @@ def main() -> int:
                             is_main_screen = False
                     elif line_id in (1, 2, 3):
                         page_lines[line_id] = text
+                        page_raw_payloads[line_id] = payload
                         if line_id == 3 and len(page_lines) == 4:
                             snap = (page_lines[0], page_lines[1], page_lines[2], page_lines[3])
+                            if nav_state == "PARAM_WRITE":
+                                param_write_ctrl.on_live_snapshot(snap, tr)
+                            elif nav_state == "TIME_SYNC":
+                                time_sync_ctrl.on_live_snapshot(snap)
                             if snap == prev_snapshot:
                                 stable_snapshot = snap
+                                if debug and stable_snapshot != last_debug_snapshot:
+                                    print(f"[DEBUG][LCD] main={is_main_screen} snap={stable_snapshot}")
+                                    for idx in range(4):
+                                        raw = page_raw_payloads.get(idx, b"")
+                                        if any(x not in (0, 3) and not (32 <= x <= 126) for x in raw):
+                                            print(f"[DEBUG][LCD-HEX] L{idx}={raw.hex(' ')}")
+                                    last_debug_snapshot = stable_snapshot
+                                if stable_snapshot != last_web_snapshot:
+                                    web_state.update(lcd_lines=list(stable_snapshot), is_main_screen=is_main_screen)
+                                    web_state.append_diag(
+                                        "LCD",
+                                        f"main={is_main_screen} | " + " | ".join(stable_snapshot),
+                                    )
+                                    last_web_snapshot = stable_snapshot
+                                if not suppress_lcd_preview:
+                                    lcd_state, lcd_attrs = format_lcd_preview(stable_snapshot, is_main_screen)
+                                    send("lcd_displej", lcd_state)
+                                    send("lcd_displej_attributes", json.dumps(lcd_attrs, ensure_ascii=False))
+                                dhw_prio = detect_dhw_priority(stable_snapshot, is_main_screen)
+                                if dhw_prio is not None:
+                                    send("priorita_tuv", "ON" if dhw_prio else "OFF")
+                                lcd_alarm_res = detect_alarm(stable_snapshot, is_main_screen)
+                                publish_combined_alarm()
+                                if lcd_alarm_res is not None and lcd_alarm_res.active and not is_main_screen and lcd_alarm_res.raw_text:
+                                    send("stav_kotle", lcd_alarm_res.raw_text)
                                 if nav_state == "IDLE" and not is_main_screen:
                                     parse_menu_page(stable_snapshot)
                             prev_snapshot = snap
@@ -1205,7 +1963,7 @@ def main() -> int:
                     # 5. Řádky specifické pro hlavní obrazovku
                     if is_main_screen and line_id == 3 and text and "=" not in text:
                         if send_confirmed("stav_kotle", text):
-                            is_off = "vypnut" in text.lower() or text.strip().lower() == "off"
+                            is_off = is_boiler_off_state(text)
                             send("kotel_zapnuty", "OFF" if is_off else "ON")
                             update_climate_states()
 
@@ -1218,7 +1976,7 @@ def main() -> int:
         if ser is not None and ser.is_open:
             try:
                 if button_pressed:
-                    ser.write(BTN_IDLE)
+                    ser.write(btn_idle)
                     ser.flush()
             except (serial.SerialException, OSError):
                 pass
@@ -1228,6 +1986,8 @@ def main() -> int:
                 pass
 
         # Publikace stavu offline před odpojením od MQTT
+        if web_server is not None:
+            web_server.stop()
         try:
             if mqtt_connected.is_set():
                 info = client.publish(availability_topic, "offline", qos=1, retain=True)

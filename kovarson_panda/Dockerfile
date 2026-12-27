@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apk add --no-cache ca-certificates \
+RUN apk add --no-cache ca-certificates tzdata \
     && adduser -D -H -u 1000 -G dialout appuser
 
 COPY requirements.txt /app/
@@ -14,9 +14,9 @@ RUN pip install --no-cache-dir --require-hashes -r /app/requirements.txt \
     && chown root:root /app/requirements.txt \
     && chmod 444 /app/requirements.txt
 
-COPY panda_mqtt.py i18n.py /app/
-RUN chown root:root /app/panda_mqtt.py /app/i18n.py \
-    && chmod 444 /app/panda_mqtt.py /app/i18n.py
+COPY panda_mqtt.py i18n.py alarms.py boiler_logic.py protocol.py state_machine.py web_ui.py /app/
+RUN chown root:root /app/panda_mqtt.py /app/i18n.py /app/alarms.py /app/boiler_logic.py /app/protocol.py /app/state_machine.py /app/web_ui.py \
+    && chmod 444 /app/panda_mqtt.py /app/i18n.py /app/alarms.py /app/boiler_logic.py /app/protocol.py /app/state_machine.py /app/web_ui.py
 
 # Starts briefly as root only to read HA Supervisor's root-owned /data/options.json,
 # load optional /ssl CA certificates, and detect host serial device GID, then permanently

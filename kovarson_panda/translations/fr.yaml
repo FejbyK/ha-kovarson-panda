@@ -2,6 +2,9 @@ configuration:
   serial_port:
     name: Port série (USB–RS485)
     description: Chemin du convertisseur série, ex. /dev/ttyUSB0 ou /dev/serial/by-id/...
+  serial_url:
+    name: Convertisseur RS485 réseau (URL)
+    description: URL facultative pour un pont série TCP/RFC2217 (socket://host:port ou rfc2217://host:port). Remplace serial_port si renseigné.
   baud_rate:
     name: Débit en bauds
     description: Vitesse du bus RS485 (57600 pour Kovarson Panda).
@@ -32,9 +35,33 @@ configuration:
   auto_refresh_minutes:
     name: Intervalle de lecture automatique des températures (min)
     description: Intervalle en minutes pour la lecture automatique des températures auxiliaires (0 = désactivé).
+  auto_read_params_on_start:
+    name: Lire automatiquement les paramètres au démarrage
+    description: Parcourt une fois le menu de la chaudière environ 35 s après le démarrage pour lire tous les paramètres (sur l'écran principal et sans alarme).
+  auto_time_sync_threshold_minutes:
+    name: Seuil de synchronisation automatique de l'heure (min)
+    description: Synchronise automatiquement l'horloge de la chaudière dès un décalage >= X minutes (0 = désactivée, bouton manuel uniquement ; max toutes les 6 h).
+  panel_address:
+    name: Adresse du panneau virtuel (1–3)
+    description: Adresse du panneau déporté émulé sur le bus RS485 (par défaut 2 ; ne doit pas entrer en conflit avec un panneau physique).
+  strict_crc:
+    name: Vérification stricte CRC-8 des trames entrantes
+    description: Ignore les trames RS485 corrompues selon le CRC-8. Activer uniquement après avoir vérifié [DEBUG][CRC] ok=True dans le journal de débogage.
   allow_raw_buttons:
     name: Exposer les boutons physiques du panneau de la chaudière
     description: Expose dans Home Assistant les 6 boutons physiques du panneau (dont ENTER, flèches et marche/arrêt). Laisser désactivé si inutile.
+  allow_parameter_write:
+    name: Autoriser l'écriture des paramètres chaudière depuis HA
+    description: Active le réglage de température cible sur l'entité climate et 13 entités number de configuration avec vérification étape par étape sur l'écran LCD.
+  enable_water_heater:
+    name: Créer l'entité chauffe-eau (water_heater)
+    description: Active l'entité native water_heater pour la sonde et la pompe ECS. Laisser désactivé si l'entrée ECS sert à un autre usage (ex. radiateurs).
+  tuv_sensor_name:
+    name: Nom personnalisé de la sonde ECS
+    description: Nom d'affichage facultatif pour l'entité teplota_tuv (ex. Température radiateurs). Vide = nom par défaut.
+  enable_web_ui:
+    name: Activer l'interface web (Ingress)
+    description: Affiche le panneau virtuel en direct de la chaudière et le diagnostic RS485 dans la barre latérale de Home Assistant.
   language:
     name: Langue des entités
     description: "auto = détecter depuis Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr ; autres -> en) ou choix manuel."

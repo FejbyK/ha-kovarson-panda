@@ -8,13 +8,14 @@ RS485 → MQTT most pro kotel **Kovarson Panda** s automatickým objevováním e
 ## Nastavení
 
 1. Připojte **USB–RS485 převodník** (ideálně galvanicky izolovaný) k datovým svorkám `INFO+` / `INFO−` kotle nebo
-   dálkového panelu (57600 baud).
-2. V záložce **Konfigurace** vyberte sériový port (`serial_port`, ideálně `/dev/serial/by-id/...`).
+   dálkového panelu (57600 baud). Alternativně lze použít síťový převodník RS485–ETH/Wi-Fi přes `serial_url`
+   (`socket://host:port` nebo `rfc2217://host:port`).
+2. V záložce **Konfigurace** vyberte sériový port (`serial_port`, ideálně `/dev/serial/by-id/...`) nebo vyplňte `serial_url`.
 3. Pro vestavěný doplněk **Mosquitto broker** ponechte `mqtt_host: "core-mosquitto"` a prázdné `mqtt_user` /
    `mqtt_pass` – doplněk automaticky načte přihlašovací údaje ze služby Home Assistant Supervisor (`mqtt:want`). Pro
    externí broker zadejte adresu, port, přihlašovací údaje a doporučujeme zapnout TLS (`mqtt_tls: true`).
 4. Spusťte doplněk – po zachycení platných rámců ze sběrnice RS485 přejde stav `<base_topic>/availability` na `online` a
-   entity v Home Assistantu budou dostupné.
+   entity v Home Assistantu budou dostupné. V postranním panelu HA se navíc otevře živý virtuální panel kotle (**Ingress Web UI**, `enable_web_ui: true`).
 
 ---
 
@@ -27,6 +28,27 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   na MQTT brokeru nemohl nechtěně proklikat menu či servisní nastavení kotle. Běžné čtení teplot, parametrů a bezpečné
   zapínání/vypínání kotle přes entitu `climate` funguje i při `allow_raw_buttons: false`. Volbu zapínejte pouze tehdy,
   pokud vzdálenou emulaci klávesnice skutečně potřebujete.
+- **Zápis parametrů kotle z HA (`allow_parameter_write`)**: Ve výchozím nastavení (`false`) je zakázán. Po zapnutí
+  zpřístupní nastavení cílové teploty `Tzad` v entitě `climate` (`35–90 °C`) a 13 konfiguračních `number` entit pro
+  parametry hlavního menu (vč. zápisu stavu `VYP` / `0` u 5 podporovaných položek). Každý krok zápisu je ověřován přímo
+  z LCD displeje (včetně bezpečnostní pojistky proti opuštění stránky parametru, návratu UI při odmítnutí a úplného
+  zablokování zápisu při aktivním alarmu kotle).
+- **Entita bojleru TUV (`enable_water_heater`) a vlastní název čidla (`tuv_sensor_name`)**: Volba `enable_water_heater`
+  je ve výchozím nastavení vypnutá (`false`), aby nepřidávala nežádoucí entitu uživatelům, kteří vstup TUV používají
+  jinak (např. na měření teploty vody v radiátorech). V `tuv_sensor_name` lze navíc zadat vlastní zobrazovaný název
+  entity `teplota_tuv` bez změny jejího `unique_id`.
+- **Webové rozhraní (Home Assistant Ingress, `enable_web_ui`)**: Výchozí `true`. Nabízí živý virtuální panel kotle
+  (4řádkový LCD, 8 LED, bezpečné akce i podmíněná tlačítka a parametry) a záložku **Diagnostika RS485** s kvalitou
+  CRC-8, tlačítkem **Kopírovat LCD log** a exportem JSON. Server při běhu pod HA Supervisor přijímá spojení pouze z
+  Ingress proxy (`172.30.32.2` / `localhost`).
+- **Adresa virtuálního panelu (`panel_address`) a kontrola CRC-8 (`strict_crc`)**: Výchozí adresa `2` emuluje 3.
+  panel na sběrnici RS485; pokud ji už obsazuje fyzický panel, změňte `panel_address` na `1` nebo `3`. Volba
+  `strict_crc: false` (výchozí) pouze diagnosticky loguje CRC-8 příchozích rámců v `debug` režimu (`[DEBUG][CRC]`);
+  `strict_crc: true` zapínejte až poté, co v logu uvidíte `ok=True` pro všechny typy řádků (`0`–`4`).
+- **Synchronizace času kotle (`auto_time_sync_threshold_minutes`)**: Senzor `odchylka_casu_kotle` porovnává čas kotle
+  s lokálním časovým pásmem Home Assistantu. Při odchylce větší nebo rovné nastavenému prahu (výchozí `2` min,
+  `0` = vypnuto) provede doplněk šetrnou automatickou synchronizaci (potvrzení po 65 s, bezpečné okno minuty, cooldown
+  6 hodin). Kdykoliv lze také použít tlačítko `synchronizovat_cas` (*Synchronizovat čas kotle*).
 - **Izolace MQTT přístupu (ACL)**: Vytvořte pro doplněk vyhrazeného MQTT uživatele a v konfiguraci Mosquitto omezte
   ostatním IoT zařízením oprávnění zapisovat do příkazového topicu `<base_topic>/cmd/#`.
 - **Šifrované MQTT (TLS)**: Při připojení k brokeru mimo lokální `core-mosquitto` vždy zapněte `mqtt_tls: true` (nebo
@@ -42,3 +64,57 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
 - **Dostupnost (LWT)**: Pokud doplněk spadne, odpojí se převodník nebo po dobu 60 s nepřijde žádný platný rámec z kotle,
   přepne se `<base_topic>/availability` na `offline`, takže v Home Assistantu nezůstanou zastaralé teploty prezentovány
   jako aktuální.
+
+---
+
+## Virtuální panel kotle v Home Assistantu (karta)
+
+Níže uvedená karta používá pouze vestavěné Lovelace karty (`vertical-stack`, `markdown`, `horizontal-stack`, `button`) – není potřeba žádný doplněk z HACS. Pro fungování 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. *(Názvy entit si případně upravte podle jazyka svého HA.)*
+
+```yaml
+type: vertical-stack
+cards:
+  - type: markdown
+    title: Kovarson Panda
+    content: >-
+      {% set scr = state_attr('sensor.kovarson_panda_lcd_displej', 'screen') %}
+      {% set temp = states('sensor.kovarson_panda_teplota_kotle') %}
+      ```text
+      {{ scr if scr else states('sensor.kovarson_panda_lcd_displej') }}
+      ```
+      **Teplota kotle:** {{ temp }} °C
+      **Stavové LED:**
+      {{ '🟢' if is_state('binary_sensor.kovarson_panda_podavac', 'on') else '⚪' }} Podavač
+      {{ '🟢' if is_state('binary_sensor.kovarson_panda_ventilator', 'on') else '⚪' }} Ventilátor
+      {{ '🟢' if is_state('binary_sensor.kovarson_panda_cerpadlo', 'on') else '⚪' }} Čerpadlo
+      {{ '🔴' if is_state('binary_sensor.kovarson_panda_pokojovy_termostat', 'on') else '⚪' }} Termostat
+      {{ '🚨' if is_state('binary_sensor.kovarson_panda_alarm', 'on') else '⚪' }} Alarm
+  - type: horizontal-stack
+    cards:
+      - type: button
+        entity: button.kovarson_panda_sipka_nahoru
+        name: Nahoru
+        icon: mdi:arrow-up-bold
+      - type: button
+        entity: button.kovarson_panda_enter
+        name: ENTER
+        icon: mdi:keyboard-return
+      - type: button
+        entity: button.kovarson_panda_zmena_rezimu
+        name: Režim
+        icon: mdi:tune
+  - type: horizontal-stack
+    cards:
+      - type: button
+        entity: button.kovarson_panda_sipka_dolu
+        name: Dolů
+        icon: mdi:arrow-down-bold
+      - type: button
+        entity: button.kovarson_panda_zpet
+        name: Zpět
+        icon: mdi:home
+      - type: button
+        entity: button.kovarson_panda_zap_vyp
+        name: Zap/Vyp
+        icon: mdi:power
+```

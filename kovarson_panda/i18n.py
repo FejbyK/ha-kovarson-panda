@@ -1,7 +1,9 @@
+from datetime import datetime, timezone, tzinfo
 import json
 import os
 import urllib.error
 import urllib.request
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 SUPERVISOR_CORE_CONFIG_URL = "http://supervisor/core/api/config"
 MAX_API_RESPONSE_BYTES = 65536
@@ -24,6 +26,7 @@ COUNTRY_TO_LANG = {
 TRANSLATIONS = {
     "cs": {
         "climate_name": "Kotel",
+        "water_heater_name": "Bojler TUV",
         "off_label": "VYP",
         "mode_names": {
             "NOR":  "Normální",
@@ -50,6 +53,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Vypínač (Zap/Vyp)",
             "nacist_teploty":   "Načíst ostatní teploty",
             "nacist_parametry": "Načíst parametry kotle",
+            "synchronizovat_cas": "Synchronizovat čas kotle",
         },
         "sensors": {
             "teplota_kotle":                "Teplota kotle",
@@ -78,16 +82,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Den v týdnu",
             "verze_fw":                     "Verze firmware",
             "status_bajt":                  "Status bajt",
+            "alarm_typ":                    "Typ alarmu",
+            "porucha_cidla_detail":         "Porucha čidla – detail",
+            "lcd_displej":                  "LCD displej",
+            "odchylka_casu_kotle":          "Odchylka času kotle",
+            "stav_operace":                 "Stav operace",
+            "rs485_kvalita":                "Kvalita signálu RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Kotel zapnutý",
-            "cerpadlo":      "Oběhové čerpadlo",
-            "ventilator":    "Ventilátor",
-            "podavac":       "Podavač uhlí",
+            "kotel_zapnuty":      "Kotel zapnutý",
+            "cerpadlo":           "Oběhové čerpadlo",
+            "ventilator":         "Ventilátor",
+            "podavac":            "Podavač paliva",
+            "pokojovy_termostat": "Pokojový termostat",
+            "alarm":              "Alarm kotle",
+            "porucha_cidla":      "Porucha čidla",
+            "priorita_tuv":       "Priorita TUV",
+            "cerpadlo_tuv":       "Čerpadlo TUV",
+            "cerpadlo_podlahovky": "Čerpadlo podlahovky",
+            "cerpadlo_cirkulace": "Cirkulační čerpadlo",
+            "alarm_dioda":        "Kontrolka ALARM",
+        },
+        "alarm_types": {
+            "none":             "Žádný",
+            "overheat":         "Přetopení kotle",
+            "overheating":      "Přehřátí kotle",
+            "feeder_overheat":  "Přehřátí podavače",
+            "temp_drop":        "Pokles teploty / nedostatek paliva",
+            "frost_protection": "Ochrana proti zamrznutí",
+            "sensor_fault":     "Porucha čidla",
+            "shear_pin":        "Zablokovaný podavač (závlačka)",
+            "generic_alarm":    "Alarm kotle",
+        },
+        "sensor_faults": {
+            "none":        "Žádná",
+            "boiler":      "Čidlo kotle (ÚT)",
+            "dhw":         "Čidlo TUV",
+            "feeder":      "Čidlo podavače",
+            "circulation": "Čidlo cirkulace",
+            "underfloor":  "Čidlo podlahovky",
+            "unknown":     "Neznámé čidlo",
+        },
+        "operation_states": {
+            "idle":           "Nečinný",
+            "reading_temps":  "Načítání teplot",
+            "reading_params": "Načítání parametrů",
+            "switching_mode": "Přepínání režimu",
+            "writing_param":  "Zápis parametru",
+            "syncing_time":   "Synchronizace času",
+            "button_press":   "Stisk tlačítka",
         },
     },
     "sk": {
         "climate_name": "Kotol",
+        "water_heater_name": "Bojler TÚV",
         "off_label": "VYP",
         "mode_names": {
             "NOR":  "Normálny",
@@ -114,6 +162,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Vypínač (Zap/Vyp)",
             "nacist_teploty":   "Načítať ostatné teploty",
             "nacist_parametry": "Načítať parametre kotla",
+            "synchronizovat_cas": "Synchronizovať čas kotla",
         },
         "sensors": {
             "teplota_kotle":                "Teplota kotla",
@@ -142,16 +191,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Deň v týždni",
             "verze_fw":                     "Verzia firmvéru",
             "status_bajt":                  "Stavový bajt",
+            "alarm_typ":                    "Typ alarmu",
+            "porucha_cidla_detail":         "Porucha snímača – detail",
+            "lcd_displej":                  "LCD displej",
+            "odchylka_casu_kotle":          "Odchýlka času kotla",
+            "stav_operace":                 "Stav operácie",
+            "rs485_kvalita":                "Kvalita signálu RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Kotol zapnutý",
-            "cerpadlo":      "Obehové čerpadlo",
-            "ventilator":    "Ventilátor",
-            "podavac":       "Podávač paliva",
+            "kotel_zapnuty":      "Kotol zapnutý",
+            "cerpadlo":           "Obehové čerpadlo",
+            "ventilator":         "Ventilátor",
+            "podavac":            "Podávač paliva",
+            "pokojovy_termostat": "Izbový termostat",
+            "alarm":              "Alarm kotla",
+            "porucha_cidla":      "Porucha snímača",
+            "priorita_tuv":       "Priorita TÚV",
+            "cerpadlo_tuv":       "Čerpadlo TÚV",
+            "cerpadlo_podlahovky": "Čerpadlo podlahovky",
+            "cerpadlo_cirkulace": "Cirkulačné čerpadlo",
+            "alarm_dioda":        "Kontrolka ALARM",
+        },
+        "alarm_types": {
+            "none":             "Žiadny",
+            "overheat":         "Prekúrenie kotla",
+            "overheating":      "Prehriatie kotla",
+            "feeder_overheat":  "Prehriatie podávača",
+            "temp_drop":        "Pokles teploty / nedostatok paliva",
+            "frost_protection": "Ochrana proti zamrznutiu",
+            "sensor_fault":     "Porucha snímača",
+            "shear_pin":        "Zablokovaný podávač (závlačka)",
+            "generic_alarm":    "Alarm kotla",
+        },
+        "sensor_faults": {
+            "none":        "Žiadna",
+            "boiler":      "Snímač kotla (ÚK)",
+            "dhw":         "Snímač TÚV",
+            "feeder":      "Snímač podávača",
+            "circulation": "Snímač cirkulácie",
+            "underfloor":  "Snímač podlahovky",
+            "unknown":     "Neznámy snímač",
+        },
+        "operation_states": {
+            "idle":           "Nečinný",
+            "reading_temps":  "Načítavanie teplôt",
+            "reading_params": "Načítavanie parametrov",
+            "switching_mode": "Prepínanie režimu",
+            "writing_param":  "Zápis parametra",
+            "syncing_time":   "Synchronizácia času",
+            "button_press":   "Stlačenie tlačidla",
         },
     },
     "en": {
         "climate_name": "Boiler",
+        "water_heater_name": "DHW Boiler",
         "off_label": "OFF",
         "mode_names": {
             "NOR":  "Normal",
@@ -178,6 +271,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Power (On/Off)",
             "nacist_teploty":   "Read other temperatures",
             "nacist_parametry": "Read boiler parameters",
+            "synchronizovat_cas": "Sync boiler clock",
         },
         "sensors": {
             "teplota_kotle":                "Boiler temperature",
@@ -206,16 +300,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Day of week",
             "verze_fw":                     "Firmware version",
             "status_bajt":                  "Status byte",
+            "alarm_typ":                    "Alarm type",
+            "porucha_cidla_detail":         "Sensor fault detail",
+            "lcd_displej":                  "LCD display",
+            "odchylka_casu_kotle":          "Boiler clock drift",
+            "stav_operace":                 "Operation status",
+            "rs485_kvalita":                "RS485 signal quality",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Boiler powered on",
-            "cerpadlo":      "Circulation pump",
-            "ventilator":    "Fan",
-            "podavac":       "Fuel feeder",
+            "kotel_zapnuty":      "Boiler powered on",
+            "cerpadlo":           "Circulation pump",
+            "ventilator":         "Fan",
+            "podavac":            "Fuel feeder",
+            "pokojovy_termostat": "Room thermostat",
+            "alarm":              "Boiler alarm",
+            "porucha_cidla":      "Sensor fault",
+            "priorita_tuv":       "DHW priority",
+            "cerpadlo_tuv":       "DHW pump",
+            "cerpadlo_podlahovky": "Underfloor heating pump",
+            "cerpadlo_cirkulace": "Secondary circulation pump",
+            "alarm_dioda":        "ALARM indicator LED",
+        },
+        "alarm_types": {
+            "none":             "None",
+            "overheat":         "Boiler overheat",
+            "overheating":      "Boiler overheating",
+            "feeder_overheat":  "Feeder overheat",
+            "temp_drop":        "Temperature drop / out of fuel",
+            "frost_protection": "Frost protection",
+            "sensor_fault":     "Sensor fault",
+            "shear_pin":        "Jammed feeder (shear pin)",
+            "generic_alarm":    "Boiler alarm",
+        },
+        "sensor_faults": {
+            "none":        "None",
+            "boiler":      "Boiler sensor (CH)",
+            "dhw":         "DHW sensor",
+            "feeder":      "Feeder sensor",
+            "circulation": "Circulation sensor",
+            "underfloor":  "Underfloor heating sensor",
+            "unknown":     "Unknown sensor",
+        },
+        "operation_states": {
+            "idle":           "Idle",
+            "reading_temps":  "Reading temperatures",
+            "reading_params": "Reading parameters",
+            "switching_mode": "Switching mode",
+            "writing_param":  "Writing parameter",
+            "syncing_time":   "Syncing clock",
+            "button_press":   "Pressing button",
         },
     },
     "pl": {
         "climate_name": "Kocioł",
+        "water_heater_name": "Bojler CWU",
         "off_label": "WYŁ",
         "mode_names": {
             "NOR":  "Normalny",
@@ -242,6 +380,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Włącznik (Wł/Wył)",
             "nacist_teploty":   "Odczytaj pozostałe temperatury",
             "nacist_parametry": "Odczytaj parametry kotła",
+            "synchronizovat_cas": "Synchronizuj zegar kotła",
         },
         "sensors": {
             "teplota_kotle":                "Temperatura kotła",
@@ -270,16 +409,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Dzień tygodnia",
             "verze_fw":                     "Wersja firmware",
             "status_bajt":                  "Bajt statusu",
+            "alarm_typ":                    "Typ alarmu",
+            "porucha_cidla_detail":         "Awaria czujnika – szczegóły",
+            "lcd_displej":                  "Wyświetlacz LCD",
+            "odchylka_casu_kotle":          "Odchyłka zegara kotła",
+            "stav_operace":                 "Stan operacji",
+            "rs485_kvalita":                "Jakość sygnału RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Kocioł włączony",
-            "cerpadlo":      "Pompa obiegowa",
-            "ventilator":    "Wentylator",
-            "podavac":       "Podajnik opału",
+            "kotel_zapnuty":      "Kocioł włączony",
+            "cerpadlo":           "Pompa obiegowa",
+            "ventilator":         "Wentylator",
+            "podavac":            "Podajnik opału",
+            "pokojovy_termostat": "Termostat pokojowy",
+            "alarm":              "Alarm kotła",
+            "porucha_cidla":      "Awaria czujnika",
+            "priorita_tuv":       "Priorytet CWU",
+            "cerpadlo_tuv":       "Pompa CWU",
+            "cerpadlo_podlahovky": "Pompa podłogówki",
+            "cerpadlo_cirkulace": "Pompa cyrkulacyjna",
+            "alarm_dioda":        "Kontrolka ALARM",
+        },
+        "alarm_types": {
+            "none":             "Brak",
+            "overheat":         "Przegrzanie krytyczne kotła",
+            "overheating":      "Przegrzanie kotła",
+            "feeder_overheat":  "Przegrzanie podajnika",
+            "temp_drop":        "Spadek temperatury / brak opału",
+            "frost_protection": "Ochrona przed zamarzaniem",
+            "sensor_fault":     "Awaria czujnika",
+            "shear_pin":        "Zablokowany podajnik (zawleczka)",
+            "generic_alarm":    "Alarm kotła",
+        },
+        "sensor_faults": {
+            "none":        "Brak",
+            "boiler":      "Czujnik kotła (CO)",
+            "dhw":         "Czujnik CWU",
+            "feeder":      "Czujnik podajnika",
+            "circulation": "Czujnik cyrkulacji",
+            "underfloor":  "Czujnik podłogówki",
+            "unknown":     "Nieznany czujnik",
+        },
+        "operation_states": {
+            "idle":           "Bezczynny",
+            "reading_temps":  "Odczyt temperatur",
+            "reading_params": "Odczyt parametrów",
+            "switching_mode": "Zmiana trybu",
+            "writing_param":  "Zapis parametru",
+            "syncing_time":   "Synchronizacja czasu",
+            "button_press":   "Naciśnięcie przycisku",
         },
     },
     "de": {
         "climate_name": "Kessel",
+        "water_heater_name": "Warmwasserspeicher",
         "off_label": "AUS",
         "mode_names": {
             "NOR":  "Normal",
@@ -306,6 +489,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Ein/Aus-Schalter",
             "nacist_teploty":   "Weitere Temperaturen abrufen",
             "nacist_parametry": "Kesselparameter abrufen",
+            "synchronizovat_cas": "Kesselzeit synchronisieren",
         },
         "sensors": {
             "teplota_kotle":                "Kesseltemperatur",
@@ -334,16 +518,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Wochentag",
             "verze_fw":                     "Firmware-Version",
             "status_bajt":                  "Status-Byte",
+            "alarm_typ":                    "Alarmtyp",
+            "porucha_cidla_detail":         "Sensorfehler – Detail",
+            "lcd_displej":                  "LCD-Display",
+            "odchylka_casu_kotle":          "Kesselzeit-Abweichung",
+            "stav_operace":                 "Vorgangsstatus",
+            "rs485_kvalita":                "RS485-Signalqualität",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Kessel eingeschaltet",
-            "cerpadlo":      "Umwälzpumpe",
-            "ventilator":    "Gebläse",
-            "podavac":       "Brennstoffförderer",
+            "kotel_zapnuty":      "Kessel eingeschaltet",
+            "cerpadlo":           "Umwälzpumpe",
+            "ventilator":         "Gebläse",
+            "podavac":            "Brennstoffförderer",
+            "pokojovy_termostat": "Raumthermostat",
+            "alarm":              "Kesselalarm",
+            "porucha_cidla":      "Sensorfehler",
+            "priorita_tuv":       "Warmwasser-Priorität",
+            "cerpadlo_tuv":       "Warmwasserpumpe",
+            "cerpadlo_podlahovky": "Fußbodenheizungspumpe",
+            "cerpadlo_cirkulace": "Zirkulationspumpe",
+            "alarm_dioda":        "ALARM-Kontrollleuchte",
+        },
+        "alarm_types": {
+            "none":             "Keiner",
+            "overheat":         "Kesselüberhitzung (kritisch)",
+            "overheating":      "Kesselüberhitzung",
+            "feeder_overheat":  "Förderschnecken-Überhitzung",
+            "temp_drop":        "Temperaturabfall / Brennstoffmangel",
+            "frost_protection": "Frostschutz",
+            "sensor_fault":     "Sensorfehler",
+            "shear_pin":        "Förderer blockiert (Scherstift)",
+            "generic_alarm":    "Kesselalarm",
+        },
+        "sensor_faults": {
+            "none":        "Keiner",
+            "boiler":      "Kesselsensor (Heizkreis)",
+            "dhw":         "Warmwassersensor",
+            "feeder":      "Förderschneckensensor",
+            "circulation": "Zirkulationssensor",
+            "underfloor":  "Fußbodenheizungssensor",
+            "unknown":     "Unbekannter Sensor",
+        },
+        "operation_states": {
+            "idle":           "Bereit",
+            "reading_temps":  "Temperaturen lesen",
+            "reading_params": "Parameter lesen",
+            "switching_mode": "Modus wechseln",
+            "writing_param":  "Parameter schreiben",
+            "syncing_time":   "Uhrzeit synchronisieren",
+            "button_press":   "Tastendruck",
         },
     },
     "hu": {
         "climate_name": "Kazán",
+        "water_heater_name": "HMV bojler",
         "off_label": "KI",
         "mode_names": {
             "NOR":  "Normál",
@@ -370,6 +598,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Bekapcsoló (Be/Ki)",
             "nacist_teploty":   "Többi hőmérséklet lekérése",
             "nacist_parametry": "Kazán paraméterek lekérése",
+            "synchronizovat_cas": "Kazán óra szinkronizálása",
         },
         "sensors": {
             "teplota_kotle":                "Kazán hőmérséklet",
@@ -398,16 +627,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Hét napja",
             "verze_fw":                     "Firmware verzió",
             "status_bajt":                  "Állapot bájt",
+            "alarm_typ":                    "Riasztás típusa",
+            "porucha_cidla_detail":         "Érzékelőhiba – részletek",
+            "lcd_displej":                  "LCD kijelző",
+            "odchylka_casu_kotle":          "Kazán óraeltérés",
+            "stav_operace":                 "Művelet állapota",
+            "rs485_kvalita":                "RS485 jelminőség",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Kazán bekapcsolva",
-            "cerpadlo":      "Keringető szivattyú",
-            "ventilator":    "Ventilátor",
-            "podavac":       "Tüzelőanyag-adagoló",
+            "kotel_zapnuty":      "Kazán bekapcsolva",
+            "cerpadlo":           "Keringető szivattyú",
+            "ventilator":         "Ventilátor",
+            "podavac":            "Tüzelőanyag-adagoló",
+            "pokojovy_termostat": "Szobatermosztát",
+            "alarm":              "Kazán riasztás",
+            "porucha_cidla":      "Érzékelőhiba",
+            "priorita_tuv":       "HMV prioritás",
+            "cerpadlo_tuv":       "HMV szivattyú",
+            "cerpadlo_podlahovky": "Padlófűtés szivattyú",
+            "cerpadlo_cirkulace": "Cirkulációs szivattyú",
+            "alarm_dioda":        "ALARM visszajelző",
+        },
+        "alarm_types": {
+            "none":             "Nincs",
+            "overheat":         "Kazán túlmelegedés (kritikus)",
+            "overheating":      "Kazán túlmelegedés",
+            "feeder_overheat":  "Adagoló túlmelegedés",
+            "temp_drop":        "Hőmérséklet-esés / tüzelőanyag-hiány",
+            "frost_protection": "Fagyvédelem",
+            "sensor_fault":     "Érzékelőhiba",
+            "shear_pin":        "Elakadt adagoló (biztosítószeg)",
+            "generic_alarm":    "Kazán riasztás",
+        },
+        "sensor_faults": {
+            "none":        "Nincs",
+            "boiler":      "Kazán érzékelő (fűtés)",
+            "dhw":         "HMV érzékelő",
+            "feeder":      "Adagoló érzékelő",
+            "circulation": "Cirkulációs érzékelő",
+            "underfloor":  "Padlófűtés érzékelő",
+            "unknown":     "Ismeretlen érzékelő",
+        },
+        "operation_states": {
+            "idle":           "Tétlen",
+            "reading_temps":  "Hőmérsékletek olvasása",
+            "reading_params": "Paraméterek olvasása",
+            "switching_mode": "Üzemmód váltása",
+            "writing_param":  "Paraméter írása",
+            "syncing_time":   "Óra szinkronizálása",
+            "button_press":   "Gombnyomás",
         },
     },
     "ru": {
         "climate_name": "Котёл",
+        "water_heater_name": "Бойлер ГВС",
         "off_label": "ВЫКЛ",
         "mode_names": {
             "NOR":  "Обычный",
@@ -434,6 +707,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Питание (Вкл/Выкл)",
             "nacist_teploty":   "Считать остальные температуры",
             "nacist_parametry": "Считать параметры котла",
+            "synchronizovat_cas": "Синхронизировать часы котла",
         },
         "sensors": {
             "teplota_kotle":                "Температура котла",
@@ -462,16 +736,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "День недели",
             "verze_fw":                     "Версия прошивки",
             "status_bajt":                  "Байт состояния",
+            "alarm_typ":                    "Тип тревоги",
+            "porucha_cidla_detail":         "Неисправность датчика – детали",
+            "lcd_displej":                  "ЖК-дисплей",
+            "odchylka_casu_kotle":          "Отклонение часов котла",
+            "stav_operace":                 "Статус операции",
+            "rs485_kvalita":                "Качество сигнала RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Котёл включён",
-            "cerpadlo":      "Циркуляционный насос",
-            "ventilator":    "Вентилятор",
-            "podavac":       "Податчик топлива",
+            "kotel_zapnuty":      "Котёл включён",
+            "cerpadlo":           "Циркуляционный насос",
+            "ventilator":         "Вентилятор",
+            "podavac":            "Податчик топлива",
+            "pokojovy_termostat": "Комнатный термостат",
+            "alarm":              "Тревога котла",
+            "porucha_cidla":      "Неисправность датчика",
+            "priorita_tuv":       "Приоритет ГВС",
+            "cerpadlo_tuv":       "Насос ГВС",
+            "cerpadlo_podlahovky": "Насос тёплого пола",
+            "cerpadlo_cirkulace": "Насос циркуляции",
+            "alarm_dioda":        "Индикатор ALARM",
+        },
+        "alarm_types": {
+            "none":             "Нет",
+            "overheat":         "Перегрев котла (критический)",
+            "overheating":      "Перегрев котла",
+            "feeder_overheat":  "Перегрев податчика",
+            "temp_drop":        "Падение температуры / нет топлива",
+            "frost_protection": "Защита от замерзания",
+            "sensor_fault":     "Неисправность датчика",
+            "shear_pin":        "Блокировка податчика (шплинт)",
+            "generic_alarm":    "Тревога котла",
+        },
+        "sensor_faults": {
+            "none":        "Нет",
+            "boiler":      "Датчик котла (ЦО)",
+            "dhw":         "Датчик ГВС",
+            "feeder":      "Датчик податчика",
+            "circulation": "Датчик циркуляции",
+            "underfloor":  "Датчик тёплого пола",
+            "unknown":     "Неизвестный датчик",
+        },
+        "operation_states": {
+            "idle":           "Ожидание",
+            "reading_temps":  "Чтение температур",
+            "reading_params": "Чтение параметров",
+            "switching_mode": "Переключение режима",
+            "writing_param":  "Запись параметра",
+            "syncing_time":   "Синхронизация часов",
+            "button_press":   "Нажатие кнопки",
         },
     },
     "uk": {
         "climate_name": "Котел",
+        "water_heater_name": "Бойлер ГВП",
         "off_label": "ВИМК",
         "mode_names": {
             "NOR":  "Звичайний",
@@ -498,6 +816,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Живлення (Увімк/Вимк)",
             "nacist_teploty":   "Зчитати інші температури",
             "nacist_parametry": "Зчитати параметри котла",
+            "synchronizovat_cas": "Синхронізувати годинник котла",
         },
         "sensors": {
             "teplota_kotle":                "Температура котла",
@@ -526,16 +845,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "День тижня",
             "verze_fw":                     "Версія прошивки",
             "status_bajt":                  "Байт стану",
+            "alarm_typ":                    "Тип тривоги",
+            "porucha_cidla_detail":         "Несправність датчика – деталі",
+            "lcd_displej":                  "РК-дисплей",
+            "odchylka_casu_kotle":          "Відхилення годинника котла",
+            "stav_operace":                 "Статус операції",
+            "rs485_kvalita":                "Якість сигналу RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Котел увімкнено",
-            "cerpadlo":      "Циркуляційний насос",
-            "ventilator":    "Вентилятор",
-            "podavac":       "Подавач палива",
+            "kotel_zapnuty":      "Котел увімкнено",
+            "cerpadlo":           "Циркуляційний насос",
+            "ventilator":         "Вентилятор",
+            "podavac":            "Подавач палива",
+            "pokojovy_termostat": "Кімнатний термостат",
+            "alarm":              "Тривога котла",
+            "porucha_cidla":      "Несправність датчика",
+            "priorita_tuv":       "Пріоритет ГВП",
+            "cerpadlo_tuv":       "Насос ГВП",
+            "cerpadlo_podlahovky": "Насос теплої підлоги",
+            "cerpadlo_cirkulace": "Насос циркуляції",
+            "alarm_dioda":        "Індикатор ALARM",
+        },
+        "alarm_types": {
+            "none":             "Немає",
+            "overheat":         "Перегрів котла (критичний)",
+            "overheating":      "Перегрів котла",
+            "feeder_overheat":  "Перегрів подавача",
+            "temp_drop":        "Падіння температури / немає палива",
+            "frost_protection": "Захист від замерзання",
+            "sensor_fault":     "Несправність датчика",
+            "shear_pin":        "Блокування подавача (шплінт)",
+            "generic_alarm":    "Тривога котла",
+        },
+        "sensor_faults": {
+            "none":        "Немає",
+            "boiler":      "Датчик котла (ЦО)",
+            "dhw":         "Датчик ГВП",
+            "feeder":      "Датчик подавача",
+            "circulation": "Датчик циркуляції",
+            "underfloor":  "Датчик теплої підлоги",
+            "unknown":     "Невідомий датчик",
+        },
+        "operation_states": {
+            "idle":           "Очікування",
+            "reading_temps":  "Зчитування температур",
+            "reading_params": "Зчитування параметрів",
+            "switching_mode": "Перемикання режиму",
+            "writing_param":  "Запис параметра",
+            "syncing_time":   "Синхронізація часу",
+            "button_press":   "Натискання кнопки",
         },
     },
     "it": {
         "climate_name": "Caldaia",
+        "water_heater_name": "Bollitore ACS",
         "off_label": "OFF",
         "mode_names": {
             "NOR":  "Normale",
@@ -562,6 +925,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Accensione (On/Off)",
             "nacist_teploty":   "Leggi altre temperature",
             "nacist_parametry": "Leggi parametri caldaia",
+            "synchronizovat_cas": "Sincronizza orologio caldaia",
         },
         "sensors": {
             "teplota_kotle":                "Temperatura caldaia",
@@ -590,16 +954,60 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Giorno della settimana",
             "verze_fw":                     "Versione firmware",
             "status_bajt":                  "Byte di stato",
+            "alarm_typ":                    "Tipo di allarme",
+            "porucha_cidla_detail":         "Dettaglio guasto sensore",
+            "lcd_displej":                  "Display LCD",
+            "odchylka_casu_kotle":          "Scostamento orologio caldaia",
+            "stav_operace":                 "Stato operazione",
+            "rs485_kvalita":                "Qualità segnale RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Caldaia accesa",
-            "cerpadlo":      "Pompa di circolazione",
-            "ventilator":    "Ventilatore",
-            "podavac":       "Coclea combustibile",
+            "kotel_zapnuty":      "Caldaia accesa",
+            "cerpadlo":           "Pompa di circolazione",
+            "ventilator":         "Ventilatore",
+            "podavac":            "Coclea combustibile",
+            "pokojovy_termostat": "Termostato ambiente",
+            "alarm":              "Allarme caldaia",
+            "porucha_cidla":      "Guasto sensore",
+            "priorita_tuv":       "Priorità ACS",
+            "cerpadlo_tuv":       "Pompa ACS",
+            "cerpadlo_podlahovky": "Pompa pavimento radiante",
+            "cerpadlo_cirkulace": "Pompa di ricircolo",
+            "alarm_dioda":        "Spia ALARM",
+        },
+        "alarm_types": {
+            "none":             "Nessuno",
+            "overheat":         "Surriscaldamento critico caldaia",
+            "overheating":      "Surriscaldamento caldaia",
+            "feeder_overheat":  "Surriscaldamento coclea",
+            "temp_drop":        "Calo temperatura / mancanza combustibile",
+            "frost_protection": "Protezione antigelo",
+            "sensor_fault":     "Guasto sensore",
+            "shear_pin":        "Coclea bloccata (spina di sicurezza)",
+            "generic_alarm":    "Allarme caldaia",
+        },
+        "sensor_faults": {
+            "none":        "Nessuno",
+            "boiler":      "Sensore caldaia (riscaldamento)",
+            "dhw":         "Sensore ACS",
+            "feeder":      "Sensore coclea",
+            "circulation": "Sensore circolazione",
+            "underfloor":  "Sensore pavimento radiante",
+            "unknown":     "Sensore sconosciuto",
+        },
+        "operation_states": {
+            "idle":           "Inattivo",
+            "reading_temps":  "Lettura temperature",
+            "reading_params": "Lettura parametri",
+            "switching_mode": "Cambio modalità",
+            "writing_param":  "Scrittura parametro",
+            "syncing_time":   "Sincronizzazione orologio",
+            "button_press":   "Pressione pulsante",
         },
     },
     "fr": {
         "climate_name": "Chaudière",
+        "water_heater_name": "Chauffe-eau ECS",
         "off_label": "ARRÊT",
         "mode_names": {
             "NOR":  "Normal",
@@ -626,6 +1034,7 @@ TRANSLATIONS = {
             "zap_vyp":          "Marche / Arrêt",
             "nacist_teploty":   "Lire les autres températures",
             "nacist_parametry": "Lire les paramètres de la chaudière",
+            "synchronizovat_cas": "Synchroniser l'horloge chaudière",
         },
         "sensors": {
             "teplota_kotle":                "Température chaudière",
@@ -654,17 +1063,80 @@ TRANSLATIONS = {
             "den_v_tydnu":                  "Jour de la semaine",
             "verze_fw":                     "Version du firmware",
             "status_bajt":                  "Octet d'état",
+            "alarm_typ":                    "Type d'alarme",
+            "porucha_cidla_detail":         "Détail défaut capteur",
+            "lcd_displej":                  "Écran LCD",
+            "odchylka_casu_kotle":          "Décalage horloge chaudière",
+            "stav_operace":                 "État de l'opération",
+            "rs485_kvalita":                "Qualité du signal RS485",
         },
         "binary_sensors": {
-            "kotel_zapnuty": "Chaudière allumée",
-            "cerpadlo":      "Pompe de circulation",
-            "ventilator":    "Ventilateur",
-            "podavac":       "Alimentation combustible",
+            "kotel_zapnuty":      "Chaudière allumée",
+            "cerpadlo":           "Pompe de circulation",
+            "ventilator":         "Ventilateur",
+            "podavac":            "Alimentation combustible",
+            "pokojovy_termostat": "Thermostat d'ambiance",
+            "alarm":              "Alarme chaudière",
+            "porucha_cidla":      "Défaut capteur",
+            "priorita_tuv":       "Priorité ECS",
+            "cerpadlo_tuv":       "Pompe ECS",
+            "cerpadlo_podlahovky": "Pompe plancher chauffant",
+            "cerpadlo_cirkulace": "Pompe de bouclage",
+            "alarm_dioda":        "Voyant ALARM",
+        },
+        "alarm_types": {
+            "none":             "Aucune",
+            "overheat":         "Surchauffe critique chaudière",
+            "overheating":      "Surchauffe chaudière",
+            "feeder_overheat":  "Surchauffe vis d'alimentation",
+            "temp_drop":        "Chute de température / manque de combustible",
+            "frost_protection": "Protection hors gel",
+            "sensor_fault":     "Défaut capteur",
+            "shear_pin":        "Vis bloquée (goupille de cisaillement)",
+            "generic_alarm":    "Alarme chaudière",
+        },
+        "sensor_faults": {
+            "none":        "Aucun",
+            "boiler":      "Capteur chaudière (chauffage)",
+            "dhw":         "Capteur ECS",
+            "feeder":      "Capteur vis d'alimentation",
+            "circulation": "Capteur circulation",
+            "underfloor":  "Capteur plancher chauffant",
+            "unknown":     "Capteur inconnu",
+        },
+        "operation_states": {
+            "idle":           "Inactif",
+            "reading_temps":  "Lecture des températures",
+            "reading_params": "Lecture des paramètres",
+            "switching_mode": "Changement de mode",
+            "writing_param":  "Écriture du paramètre",
+            "syncing_time":   "Synchronisation de l'horloge",
+            "button_press":   "Appui sur un bouton",
         },
     },
 }
 
 SUPPORTED_LANGUAGES = tuple(TRANSLATIONS.keys())
+
+
+def _fetch_ha_core_config(supervisor_token: str | None) -> dict | None:
+    """Načte konfiguraci Home Assistant Core API pomocí Supervisor tokenu."""
+    token = supervisor_token if supervisor_token is not None else os.environ.get("SUPERVISOR_TOKEN")
+    if not token:
+        return None
+    req = urllib.request.Request(
+        SUPERVISOR_CORE_CONFIG_URL,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=5) as resp:
+        raw = resp.read(MAX_API_RESPONSE_BYTES)
+    cfg = json.loads(raw.decode("utf-8"))
+    if not isinstance(cfg, dict):
+        raise ValueError("unexpected response format")
+    return cfg
 
 
 def resolve_language(configured: str = "auto", supervisor_token: str | None = None) -> tuple[str, str]:
@@ -675,31 +1147,51 @@ def resolve_language(configured: str = "auto", supervisor_token: str | None = No
 
     token = supervisor_token if supervisor_token is not None else os.environ.get("SUPERVISOR_TOKEN")
     if token:
-        req = urllib.request.Request(
-            SUPERVISOR_CORE_CONFIG_URL,
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Content-Type": "application/json",
-            },
-        )
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
-                raw = resp.read(MAX_API_RESPONSE_BYTES)
-            cfg = json.loads(raw.decode("utf-8"))
-            if not isinstance(cfg, dict):
-                raise ValueError("unexpected response format")
-            ha_lang = str(cfg.get("language") or "").strip().lower()
-            if ha_lang:
-                base = ha_lang.split("-")[0].split("_")[0]
-                if base in TRANSLATIONS:
-                    return base, f"Home Assistant ({ha_lang})"
-                return "en", f"Home Assistant ({ha_lang} -> en)"
-            ha_country = str(cfg.get("country") or "").strip().upper()
-            if ha_country:
-                lang = COUNTRY_TO_LANG.get(ha_country, "en")
-                return lang, f"Home Assistant country ({ha_country})"
+            cfg = _fetch_ha_core_config(token)
+            if cfg is not None:
+                ha_lang = str(cfg.get("language") or "").strip().lower()
+                if ha_lang:
+                    base = ha_lang.split("-")[0].split("_")[0]
+                    if base in TRANSLATIONS:
+                        return base, f"Home Assistant ({ha_lang})"
+                    return "en", f"Home Assistant ({ha_lang} -> en)"
+                ha_country = str(cfg.get("country") or "").strip().upper()
+                if ha_country:
+                    lang = COUNTRY_TO_LANG.get(ha_country, "en")
+                    return lang, f"Home Assistant country ({ha_country})"
         except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
             print(f"[LANG] Nelze načíst jazyk z Home Assistant API ({exc}), používám výchozí: cs")
             return "cs", "fallback"
 
     return "cs", "fallback (no Supervisor token)"
+
+
+def resolve_timezone(supervisor_token: str | None = None, ha_config: dict | None = None) -> tuple[tzinfo, str]:
+    """Určí časové pásmo z Home Assistant Core API, proměnné TZ nebo lokálního systému."""
+    cfg = ha_config
+    if cfg is None:
+        token = supervisor_token if supervisor_token is not None else os.environ.get("SUPERVISOR_TOKEN")
+        if token:
+            try:
+                cfg = _fetch_ha_core_config(token)
+            except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+                print(f"[TIME] Nelze načíst časové pásmo z Home Assistant API ({exc}).")
+                cfg = None
+
+    if isinstance(cfg, dict):
+        tz_name = str(cfg.get("time_zone") or "").strip()
+        if tz_name:
+            try:
+                return ZoneInfo(tz_name), f"Home Assistant ({tz_name})"
+            except (ZoneInfoNotFoundError, ValueError):
+                print(f"[TIME] Neznámé časové pásmo z Home Assistant API: '{tz_name}'.")
+
+    env_tz = str(os.environ.get("TZ") or "").strip()
+    if env_tz:
+        try:
+            return ZoneInfo(env_tz), f"TZ ({env_tz})"
+        except (ZoneInfoNotFoundError, ValueError):
+            pass
+
+    return (datetime.now().astimezone().tzinfo or timezone.utc), "system local"

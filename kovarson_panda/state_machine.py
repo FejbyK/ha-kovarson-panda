@@ -1,0 +1,1027 @@
+"""State machines for safe RS485 panel navigation and LCD-verified parameter writes."""
+
+from alarms import normalize_lcd_text
+
+
+class PresetModeController:
+    """Bezpečný stavový automat pro cyklické doklikání požadovaného pracovního režimu."""
+
+    MAX_STEPS = 6
+    MAX_HOME_RETRIES = 3
+    MAX_STALL_RETRIES = 2
+    HOME_WAIT_S = 0.6
+    MODE_WAIT_S = 2.0
+
+    def __init__(self) -> None:
+        self.state = "IDLE"
+        self.target_code: str | None = None
+        self.press_count = 0
+        self.steps = 0
+        self.home_retries = 0
+        self.stall_retries = 0
+        self.prev_code: str | None = None
+        self.seen_codes: set[str] = set()
+        self.wait_until = 0.0
+        self.last_message = ""
+
+    @property
+    def active(self) -> bool:
+        return self.state != "IDLE"
+
+    def reset(self) -> None:
+        self.state = "IDLE"
+        self.target_code = None
+        self.press_count = 0
+        self.steps = 0
+        self.home_retries = 0
+        self.stall_retries = 0
+        self.prev_code = None
+        self.seen_codes = set()
+        self.wait_until = 0.0
+
+    def start(self, target_code: str, is_main_screen: bool, current_code: str | None) -> bool:
+        cur = (current_code or "").strip().upper() or None
+        target = target_code.strip().upper()
+        if is_main_screen and cur == target:
+            self.last_message = f"režim už je {target}, přeskakuji."
+            self.reset()
+            return False
+
+        self.target_code = target
+        self.steps = 0
+        self.home_retries = 0
+        self.stall_retries = 0
+        self.press_count = 0
+
+        if is_main_screen:
+            self.prev_code = cur
+            self.seen_codes = {cur} if cur else set()
+            self.state = "SEND_MODE"
+            self.last_message = f"přepínám pracovní režim {cur or '?'} -> {target}..."
+        else:
+            self.prev_code = None
+            self.seen_codes = set()
+            self.state = "SEND_HOME"
+            self.last_message = f"vracím DOMŮ před přepnutím režimu na {target}..."
+        return True
+
+    def tick(self, now: float, is_main_screen: bool, current_code: str | None) -> str | None:
+        cur = (current_code or "").strip().upper() or None
+        if self.state == "WAIT_HOME":
+            if is_main_screen and cur:
+                if cur == self.target_code:
+                    self.last_message = f"režim už je {cur}, přeskakuji."
+                    self.reset()
+                    return "done"
+                self.prev_code = cur
+                self.seen_codes = {cur}
+                self.press_count = 0
+                self.state = "SEND_MODE"
+                return None
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_HOME_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "SEND_HOME"
+                    return None
+                self.last_message = (
+                    f"nepodařilo se vrátit na hlavní obrazovku před přepnutím na {self.target_code}."
+                )
+                self.reset()
+                return "aborted"
+        elif self.state == "WAIT_CHANGE":
+            if is_main_screen and cur == self.target_code:
+                self.last_message = f"režim úspěšně přepnut na {cur} ({self.steps} kroků)."
+                self.reset()
+                return "done"
+            if is_main_screen and cur and cur != self.prev_code:
+                self.stall_retries = 0
+                if cur in self.seen_codes or self.steps >= self.MAX_STEPS:
+                    seen_list = ", ".join(sorted(self.seen_codes))
+                    self.last_message = (
+                        f"režim {self.target_code} není v cyklu kotle dostupný "
+                        f"(viděno: {seen_list}), ponechávám {cur}."
+                    )
+                    self.reset()
+                    return "aborted"
+                self.seen_codes.add(cur)
+                self.prev_code = cur
+                self.press_count = 0
+                self.state = "SEND_MODE"
+                return None
+            if now >= self.wait_until:
+                if is_main_screen and self.stall_retries < self.MAX_STALL_RETRIES and self.steps < self.MAX_STEPS:
+                    self.stall_retries += 1
+                    self.press_count = 0
+                    self.state = "SEND_MODE"
+                    return None
+                self.last_message = f"přepínání režimu na {self.target_code} vypršelo bez odezvy kotle."
+                self.reset()
+                return "aborted"
+        return None
+
+    def next_tx_action(self, now: float) -> tuple[str, bool] | None:
+        if self.state == "SEND_HOME":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "RELEASE_HOME"
+            return ("zpet", True)
+        if self.state == "RELEASE_HOME":
+            self.wait_until = now + self.HOME_WAIT_S
+            self.state = "WAIT_HOME"
+            return ("idle", False)
+        if self.state == "SEND_MODE":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "RELEASE_MODE"
+            return ("zmena_rezimu", True)
+        if self.state == "RELEASE_MODE":
+            self.steps += 1
+            self.wait_until = now + self.MODE_WAIT_S
+            self.state = "WAIT_CHANGE"
+            return ("idle", False)
+        return None
+
+
+class ParameterWriteController:
+    """Bezpečný stavový automat pro LCD-ověřený zápis parametru hlavního menu."""
+
+    MAX_HOME_RETRIES = 3
+    MAX_RETURN_RETRIES = 4
+    MAX_FIND_STEPS = 30
+    MAX_EDIT_STEPS = 220
+    MAX_UNCHANGED_STEPS = 2
+    MAX_REVERSALS = 1
+
+    HOME_WAIT_S = 0.6
+    FIND_WAIT_S = 1.1
+    EDIT_ENTER_WAIT_S = 0.5
+    EDIT_STEP_WAIT_S = 1.2
+    EDIT_SAVE_WAIT_S = 0.5
+
+    def __init__(self) -> None:
+        self.state = "IDLE"
+        self.param_key: str | None = None
+        self.last_param_key: str | None = None
+        self.target_val: int | None = None
+        self.initial_val: int | None = None
+        self.current_val: int | None = None
+        self.final_value: int | None = None
+        self.final_is_off: bool = False
+        self._target_is_off: bool = False
+        self.page_title_norm = ""
+        self.press_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_same_count = 0
+        self._last_find_snap: tuple[str, str, str, str] | None = None
+        self._step_sent_at = 0.0
+        self.edit_steps = 0
+        self.unchanged_steps = 0
+        self.reversals = 0
+        self._step_dir: str | None = None
+        self._prev_step_val: int | None = None
+        self._title_mismatch_count = 0
+        self._live_candidate_val: int | None = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val: int | None = None
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+        self.last_message = ""
+
+    @property
+    def active(self) -> bool:
+        return self.state != "IDLE"
+
+    def reset(self) -> None:
+        self.state = "IDLE"
+        self.param_key = None
+        self.target_val = None
+        self.initial_val = None
+        self.current_val = None
+        self._target_is_off = False
+        self.page_title_norm = ""
+        self.press_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_same_count = 0
+        self._last_find_snap = None
+        self._step_sent_at = 0.0
+        self.edit_steps = 0
+        self.unchanged_steps = 0
+        self.reversals = 0
+        self._step_dir = None
+        self._prev_step_val = None
+        self._title_mismatch_count = 0
+        self._live_candidate_val = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val = None
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+
+    def _set_final(self, val: int) -> None:
+        key = self.param_key or self.last_param_key
+        spec = WRITABLE_PARAMETERS.get(key) if key else None
+        if spec is not None and spec.allow_off and val == spec.min_val - 1:
+            self.final_is_off = True
+            self.final_value = 0
+        else:
+            self.final_is_off = False
+            self.final_value = val
+
+    def _format_value_label(self, val: int) -> str:
+        key = self.param_key or self.last_param_key
+        spec = WRITABLE_PARAMETERS.get(key) if key else None
+        if spec is not None and spec.allow_off and val == spec.min_val - 1:
+            return "VYP"
+        return str(val)
+
+    def start(self, param_key: str, target_val: int | None, is_main_screen: bool) -> bool:
+        spec = WRITABLE_PARAMETERS.get(param_key)
+        if spec is None:
+            self.last_message = f"parametr '{param_key}' není zapisovatelný."
+            self.last_param_key = None
+            self.final_value = None
+            self.final_is_off = False
+            return False
+
+        if spec.allow_off and (target_val is None or target_val == 0):
+            internal_target = spec.min_val - 1
+            target_is_off = True
+        elif target_val is None:
+            self.last_message = f"parametr '{param_key}' nepodporuje hodnotu VYP."
+            self.last_param_key = param_key
+            self.final_value = None
+            self.final_is_off = False
+            return False
+        elif not (spec.min_val <= target_val <= spec.max_val):
+            self.last_message = (
+                f"hodnota {target_val} pro parametr '{param_key}' je mimo rozsah "
+                f"{spec.min_val}..{spec.max_val}."
+            )
+            self.last_param_key = param_key
+            self.final_value = None
+            self.final_is_off = False
+            return False
+        else:
+            internal_target = target_val
+            target_is_off = False
+
+        self.reset()
+        self.param_key = param_key
+        self.last_param_key = param_key
+        self.target_val = internal_target
+        self._target_is_off = target_is_off
+        self.final_value = None
+        self.final_is_off = False
+        target_label = "VYP" if target_is_off else str(internal_target)
+
+        if is_main_screen:
+            self.state = "FIND_SEND_DOWN"
+            self.last_message = f"hledám parametr {param_key} pro zápis hodnoty {target_label}..."
+        else:
+            self.state = "HOME_START_SEND"
+            self.last_message = f"vracím DOMŮ před zápisem parametru {param_key} = {target_label}..."
+        return True
+
+    def on_live_snapshot(self, snapshot: tuple[str, str, str, str], tr: dict) -> None:
+        if self.state != "EDIT_WAIT_VALUE" or self.param_key is None:
+            return
+        title_norm = normalize_lcd_text(" ".join(snapshot[:3]))
+        if title_norm != self.page_title_norm:
+            self._title_mismatch_count += 1
+            self._live_candidate_val = None
+            self._live_candidate_count = 0
+            return
+
+        self._title_mismatch_count = 0
+        if not snapshot[3].strip():
+            # Blinking edit value in blank phase – ignore without resetting progress
+            return
+
+        parsed = parse_menu_values(snapshot, tr)
+        if self.param_key not in parsed:
+            return
+        val = extract_editable_param_value(self.param_key, parsed[self.param_key])
+        if val is None:
+            return
+
+        if self._live_candidate_val == val:
+            self._live_candidate_count += 1
+        else:
+            self._live_candidate_val = val
+            self._live_candidate_count = 1
+        if self._live_candidate_count >= 2:
+            self._confirmed_live_val = val
+
+    def _prepare_next_step(self) -> None:
+        self._prev_step_val = self.current_val
+        self._step_dir = "sipka_nahoru" if self.target_val > self.current_val else "sipka_dolu"
+        self._live_candidate_val = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val = None
+        self._title_mismatch_count = 0
+        self.press_count = 0
+        self.state = "EDIT_SEND_STEP"
+
+    def _enter_return_home(self, outcome: str) -> None:
+        self._outcome = outcome
+        self.press_count = 0
+        self.home_retries = 0
+        self.state = "RETURN_SEND_HOME"
+
+    def tick(
+        self,
+        now: float,
+        is_main_screen: bool,
+        stable_snapshot: tuple[str, str, str, str] | None,
+        tr: dict,
+    ) -> str | None:
+        if self.state == "HOME_START_WAIT":
+            if is_main_screen:
+                self.press_count = 0
+                self.state = "FIND_SEND_DOWN"
+                return None
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_HOME_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "HOME_START_SEND"
+                    return None
+                self.last_message = (
+                    f"nepodařilo se vrátit na hlavní obrazovku před zápisem {self.param_key}."
+                )
+                self.reset()
+                return "aborted"
+
+        elif self.state == "FIND_WAIT_PAGE":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_find_snap
+                and now >= self._step_sent_at + 0.35
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            parsed = parse_menu_values(stable_snapshot, tr) if stable_snapshot is not None else {}
+            if self.param_key in parsed:
+                cur_val = extract_editable_param_value(self.param_key, parsed[self.param_key])
+                if cur_val is None:
+                    cur_val = WRITABLE_PARAMETERS[self.param_key].min_val - 1
+                self.initial_val = cur_val
+                self.current_val = cur_val
+                self._set_final(cur_val)
+                if cur_val == self.target_val:
+                    label = self._format_value_label(cur_val)
+                    self.last_message = f"parametr {self.param_key} už má hodnotu {label}."
+                    self._enter_return_home("done")
+                    return None
+                self.page_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+                self.press_count = 0
+                self.state = "EDIT_SEND_ENTER"
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_find_snap:
+                self.find_same_count += 1
+            elif stable_snapshot is not None:
+                self.find_same_count = 0
+                self._last_find_snap = stable_snapshot
+                self.find_steps += 1
+            else:
+                self.find_same_count += 1
+
+            if (
+                (self.find_steps > 1 and is_main_screen)
+                or self.find_same_count >= 2
+                or self.find_steps >= self.MAX_FIND_STEPS
+            ):
+                self.last_message = (
+                    f"parametr {self.param_key} nebyl v menu nalezen ({self.find_steps} stránek)."
+                )
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self.press_count = 0
+            self.state = "FIND_SEND_DOWN"
+            return None
+
+        elif self.state == "EDIT_WAIT_ENTER":
+            if now >= self.wait_until:
+                self._prepare_next_step()
+            return None
+
+        elif self.state == "EDIT_WAIT_VALUE":
+            # Safety lock: if ENTER did not enter edit mode, arrow leaves parameter page -> abort without ENTER
+            if self._title_mismatch_count >= 2:
+                self.last_message = (
+                    "opustila se stránka parametru (ENTER neaktivoval editaci), bezpečně ruším zápis."
+                )
+                self._enter_return_home("aborted")
+                return None
+
+            if self._confirmed_live_val is not None and self._confirmed_live_val != self._prev_step_val:
+                new_val = self._confirmed_live_val
+                self.current_val = new_val
+                self._set_final(new_val)
+                self.unchanged_steps = 0
+                new_label = self._format_value_label(new_val)
+
+                if new_val == self.target_val:
+                    self.last_message = (
+                        f"parametr {self.param_key} nastaven na {new_label} ({self.edit_steps} kroků)."
+                    )
+                    self._outcome = "done"
+                    self.press_count = 0
+                    self.state = "EDIT_SEND_SAVE"
+                    return None
+
+                crossed = (
+                    (self._step_dir == "sipka_nahoru" and new_val > self.target_val)
+                    or (self._step_dir == "sipka_dolu" and new_val < self.target_val)
+                )
+                if crossed:
+                    self.reversals += 1
+                    if self.reversals > self.MAX_REVERSALS:
+                        target_label = self._format_value_label(self.target_val)
+                        self.last_message = (
+                            f"parametr {self.param_key}: cílová hodnota {target_label} přeskočena, "
+                            f"ukládám nejbližší hodnotu {new_label}."
+                        )
+                        self._outcome = "done"
+                        self.press_count = 0
+                        self.state = "EDIT_SEND_SAVE"
+                        return None
+
+                if self.edit_steps >= self.MAX_EDIT_STEPS:
+                    self.last_message = (
+                        f"parametr {self.param_key}: dosažen limit kroků, ukládám {new_label}."
+                    )
+                    self._outcome = "done"
+                    self.press_count = 0
+                    self.state = "EDIT_SEND_SAVE"
+                    return None
+
+                self._prepare_next_step()
+                return None
+
+            if now >= self.wait_until:
+                self.unchanged_steps += 1
+                if self.unchanged_steps >= self.MAX_UNCHANGED_STEPS:
+                    if self.current_val != self.initial_val:
+                        self._set_final(self.current_val)
+                        cur_label = self._format_value_label(self.current_val)
+                        self.last_message = (
+                            f"parametr {self.param_key}: dosažen limit kotle, ukládám {cur_label}."
+                        )
+                        self._outcome = "done"
+                        self.press_count = 0
+                        self.state = "EDIT_SEND_SAVE"
+                    else:
+                        self.last_message = (
+                            f"parametr {self.param_key} nereagoval na šipky při editaci, ruším zápis bez uložení."
+                        )
+                        self._enter_return_home("aborted")
+                else:
+                    self._prepare_next_step()
+            return None
+
+        elif self.state == "EDIT_WAIT_SAVE":
+            if now >= self.wait_until:
+                self._enter_return_home(self._outcome)
+            return None
+
+        elif self.state == "RETURN_WAIT_HOME":
+            if is_main_screen:
+                outcome = self._outcome
+                self.reset()
+                return outcome
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_RETURN_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "RETURN_SEND_HOME"
+                    return None
+                outcome = self._outcome
+                self.reset()
+                return outcome
+
+        return None
+
+    def next_tx_action(self, now: float) -> tuple[str, bool] | None:
+        if self.state == "HOME_START_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "HOME_START_RELEASE"
+            return ("zpet", True)
+        if self.state == "HOME_START_RELEASE":
+            self.wait_until = now + self.HOME_WAIT_S
+            self.state = "HOME_START_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIND_SEND_DOWN":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "FIND_RELEASE_DOWN"
+            return ("sipka_dolu", True)
+        if self.state == "FIND_RELEASE_DOWN":
+            self._step_sent_at = now
+            self.wait_until = now + self.FIND_WAIT_S
+            self.state = "FIND_WAIT_PAGE"
+            return ("idle", False)
+
+        if self.state == "EDIT_SEND_ENTER":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "EDIT_RELEASE_ENTER"
+            return ("enter", True)
+        if self.state == "EDIT_RELEASE_ENTER":
+            self.wait_until = now + self.EDIT_ENTER_WAIT_S
+            self.state = "EDIT_WAIT_ENTER"
+            return ("idle", False)
+
+        if self.state == "EDIT_SEND_STEP":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "EDIT_RELEASE_STEP"
+            return (self._step_dir, True)
+        if self.state == "EDIT_RELEASE_STEP":
+            self.edit_steps += 1
+            self.wait_until = now + self.EDIT_STEP_WAIT_S
+            self.state = "EDIT_WAIT_VALUE"
+            return ("idle", False)
+
+        if self.state == "EDIT_SEND_SAVE":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "EDIT_RELEASE_SAVE"
+            return ("enter", True)
+        if self.state == "EDIT_RELEASE_SAVE":
+            self.wait_until = now + self.EDIT_SAVE_WAIT_S
+            self.state = "EDIT_WAIT_SAVE"
+            return ("idle", False)
+
+        if self.state == "RETURN_SEND_HOME":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "RETURN_RELEASE_HOME"
+            return ("zpet", True)
+        if self.state == "RETURN_RELEASE_HOME":
+            self.wait_until = now + self.HOME_WAIT_S
+            self.state = "RETURN_WAIT_HOME"
+            return ("idle", False)
+
+        return None
+
+
+class TimeSyncController:
+    """Bezpečný stavový automat pro synchronizaci času kotle (ENTER -> ENTER edit -> šipka nahoru další pole)."""
+
+    FIELDS: tuple[tuple[str, int], ...] = (("hour", 24), ("minute", 60), ("day", 7))
+    MAX_HOME_RETRIES = 3
+    MAX_RETURN_RETRIES = 5
+    MAX_FIND_STEPS = 30
+    MAX_FIELD_STEPS = 35
+    MAX_UNCHANGED_STEPS = 2
+
+    HOME_WAIT_S = 0.6
+    FIND_WAIT_S = 1.1
+    SUBMENU_WAIT_S = 0.7
+    EDIT_ENTER_WAIT_S = 0.5
+    EDIT_STEP_WAIT_S = 1.2
+    EDIT_SAVE_WAIT_S = 0.5
+
+    def __init__(self) -> None:
+        self.state = "IDLE"
+        self.field_index = 0
+        self.field_title_norm = ""
+        self.initial_val: int | None = None
+        self.current_val: int | None = None
+        self.edited_any = False
+        self.press_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_same_count = 0
+        self._last_find_snap: tuple[str, str, str, str] | None = None
+        self._submenu_enter_prev_snap: tuple[str, str, str, str] | None = None
+        self._prev_field_snap: tuple[str, str, str, str] | None = None
+        self._step_sent_at = 0.0
+        self.field_steps = 0
+        self.unchanged_steps = 0
+        self._step_dir: str | None = None
+        self._prev_step_val: int | None = None
+        self._title_mismatch_count = 0
+        self._live_candidate_val: int | None = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val: int | None = None
+        self._abort_after_save = False
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+        self.last_message = ""
+
+    @property
+    def active(self) -> bool:
+        return self.state != "IDLE"
+
+    def reset(self) -> None:
+        self.state = "IDLE"
+        self.field_index = 0
+        self.field_title_norm = ""
+        self.initial_val = None
+        self.current_val = None
+        self.edited_any = False
+        self.press_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_same_count = 0
+        self._last_find_snap = None
+        self._submenu_enter_prev_snap = None
+        self._prev_field_snap = None
+        self._step_sent_at = 0.0
+        self.field_steps = 0
+        self.unchanged_steps = 0
+        self._step_dir = None
+        self._prev_step_val = None
+        self._title_mismatch_count = 0
+        self._live_candidate_val = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val = None
+        self._abort_after_save = False
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+
+    def start(self, is_main_screen: bool) -> bool:
+        self.reset()
+        if is_main_screen:
+            self.state = "FIND_SEND_DOWN"
+            self.last_message = "hledám stránku nastavení času..."
+        else:
+            self.state = "HOME_START_SEND"
+            self.last_message = "vracím DOMŮ před synchronizací času..."
+        return True
+
+    def _target_for_field(self, field_name: str, target_dt) -> int:
+        if field_name == "hour":
+            return target_dt.hour
+        if field_name == "minute":
+            return target_dt.minute
+        return target_dt.weekday()
+
+    def on_live_snapshot(self, snapshot: tuple[str, str, str, str]) -> None:
+        if self.state != "FIELD_EDIT_WAIT_VALUE":
+            return
+        title_norm = normalize_lcd_text(" ".join(snapshot[:3]))
+        if title_norm != self.field_title_norm:
+            self._title_mismatch_count += 1
+            self._live_candidate_val = None
+            self._live_candidate_count = 0
+            return
+
+        self._title_mismatch_count = 0
+        if not snapshot[3].strip():
+            return
+
+        field_name, _ = self.FIELDS[self.field_index]
+        val = parse_time_field(snapshot, field_name)
+        if val is None:
+            return
+
+        if self._live_candidate_val == val:
+            self._live_candidate_count += 1
+        else:
+            self._live_candidate_val = val
+            self._live_candidate_count = 1
+        if self._live_candidate_count >= 2:
+            self._confirmed_live_val = val
+
+    def _prepare_time_step(self, target_val: int, modulo: int) -> None:
+        self._prev_step_val = self.current_val
+        self._step_dir = circular_step_direction(self.current_val, target_val, modulo)
+        self._live_candidate_val = None
+        self._live_candidate_count = 0
+        self._confirmed_live_val = None
+        self._title_mismatch_count = 0
+        self.press_count = 0
+        self.state = "FIELD_EDIT_STEP_SEND"
+
+    def _enter_return_home(self, outcome: str) -> None:
+        self._outcome = outcome
+        self.press_count = 0
+        self.home_retries = 0
+        self.state = "RETURN_SEND_HOME"
+
+    def tick(
+        self,
+        now: float,
+        is_main_screen: bool,
+        stable_snapshot: tuple[str, str, str, str] | None,
+        target_dt,
+    ) -> str | None:
+        if self.state == "HOME_START_WAIT":
+            if is_main_screen:
+                self.press_count = 0
+                self.state = "FIND_SEND_DOWN"
+                return None
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_HOME_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "HOME_START_SEND"
+                    return None
+                self.last_message = "nepodařilo se vrátit na hlavní obrazovku před synchronizací času."
+                self.reset()
+                return "aborted"
+
+        elif self.state == "FIND_WAIT_PAGE":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_find_snap
+                and now >= self._step_sent_at + 0.35
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if stable_snapshot is not None and is_time_setup_page(stable_snapshot):
+                self._submenu_enter_prev_snap = stable_snapshot
+                self.field_index = 0
+                self.press_count = 0
+                self.state = "SUBMENU_ENTER_SEND"
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_find_snap:
+                self.find_same_count += 1
+            elif stable_snapshot is not None:
+                self.find_same_count = 0
+                self._last_find_snap = stable_snapshot
+                self.find_steps += 1
+            else:
+                self.find_same_count += 1
+
+            if (
+                (self.find_steps > 1 and is_main_screen)
+                or self.find_same_count >= 2
+                or self.find_steps >= self.MAX_FIND_STEPS
+            ):
+                self.last_message = f"stránka nastavení času nebyla v menu nalezena ({self.find_steps} stránek)."
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self.press_count = 0
+            self.state = "FIND_SEND_DOWN"
+            return None
+
+        elif self.state == "SUBMENU_ENTER_WAIT":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._submenu_enter_prev_snap
+                and now >= self._step_sent_at + 0.35
+            )
+            if now >= self.wait_until or early_ready:
+                self.wait_until = now + 0.5
+                self.state = "FIELD_INSPECT"
+            return None
+
+        elif self.state == "FIELD_INSPECT":
+            if stable_snapshot is None:
+                if now >= self.wait_until:
+                    self.last_message = "obrazovka podmenu času se nenačetla."
+                    self._enter_return_home("aborted")
+                return None
+
+            field_name, modulo = self.FIELDS[self.field_index]
+            target_val = self._target_for_field(field_name, target_dt)
+            cur_val = parse_time_field(stable_snapshot, field_name)
+
+            if cur_val is None:
+                if field_name == "day" and self.edited_any:
+                    self.last_message = (
+                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
+                        "(den v týdnu nerozpoznán, ponechán)."
+                    )
+                    self._enter_return_home("done")
+                else:
+                    self.last_message = f"nepodařilo se přečíst pole '{field_name}' z displeje {stable_snapshot}."
+                    self._enter_return_home("aborted")
+                return None
+
+            if cur_val == target_val:
+                if self.field_index + 1 < len(self.FIELDS):
+                    self._prev_field_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "NEXT_FIELD_SEND_UP"
+                else:
+                    self.last_message = (
+                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
+                        f"({DAY_KEYS_ORDER[target_dt.weekday()]})."
+                    )
+                    self._enter_return_home("done")
+                return None
+
+            self.field_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+            self.initial_val = cur_val
+            self.current_val = cur_val
+            self.field_steps = 0
+            self.unchanged_steps = 0
+            self._abort_after_save = False
+            self.press_count = 0
+            self.state = "FIELD_EDIT_ENTER_SEND"
+            return None
+
+        elif self.state == "FIELD_EDIT_ENTER_WAIT":
+            if now >= self.wait_until:
+                field_name, modulo = self.FIELDS[self.field_index]
+                self._prepare_time_step(self._target_for_field(field_name, target_dt), modulo)
+            return None
+
+        elif self.state == "FIELD_EDIT_WAIT_VALUE":
+            if self._title_mismatch_count >= 2:
+                self.last_message = (
+                    "opustila se stránka nastavení času (ENTER neaktivoval editaci), bezpečně ruším zápis."
+                )
+                self._enter_return_home("aborted")
+                return None
+
+            field_name, modulo = self.FIELDS[self.field_index]
+            if self._confirmed_live_val is not None and self._confirmed_live_val != self._prev_step_val:
+                self.current_val = self._confirmed_live_val
+                self.unchanged_steps = 0
+                self.edited_any = True
+                target_val = self._target_for_field(field_name, target_dt)
+                if self.current_val == target_val or self.field_steps >= self.MAX_FIELD_STEPS:
+                    self._abort_after_save = False
+                    self.press_count = 0
+                    self.state = "FIELD_EDIT_SAVE_SEND"
+                else:
+                    self._prepare_time_step(target_val, modulo)
+                return None
+
+            if now >= self.wait_until:
+                self.unchanged_steps += 1
+                if self.unchanged_steps >= self.MAX_UNCHANGED_STEPS:
+                    if self.current_val != self.initial_val:
+                        self.last_message = (
+                            f"pole '{field_name}' nereagovalo na další krok, ukládám dosažený stav a ukončuji."
+                        )
+                        self._abort_after_save = True
+                        self.press_count = 0
+                        self.state = "FIELD_EDIT_SAVE_SEND"
+                    else:
+                        self.last_message = (
+                            f"pole '{field_name}' nereagovalo na šipky při editaci, ruším synchronizaci."
+                        )
+                        self._enter_return_home("aborted")
+                else:
+                    self._prepare_time_step(self._target_for_field(field_name, target_dt), modulo)
+            return None
+
+        elif self.state == "FIELD_EDIT_SAVE_WAIT":
+            if now >= self.wait_until:
+                if self._abort_after_save:
+                    self._enter_return_home("aborted")
+                elif self.field_index + 1 < len(self.FIELDS):
+                    self._prev_field_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "NEXT_FIELD_SEND_UP"
+                else:
+                    self.last_message = (
+                        f"čas kotle synchronizován na {target_dt.strftime('%H:%M')} "
+                        f"({DAY_KEYS_ORDER[target_dt.weekday()]})."
+                    )
+                    self._enter_return_home("done")
+            return None
+
+        elif self.state == "NEXT_FIELD_WAIT_UP":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._prev_field_snap
+                and now >= self._step_sent_at + 0.35
+            )
+            if now >= self.wait_until or early_ready:
+                if is_main_screen:
+                    self._enter_return_home("done" if self.edited_any else "aborted")
+                else:
+                    self.field_index += 1
+                    self.wait_until = now + 0.5
+                    self.state = "FIELD_INSPECT"
+            return None
+
+        elif self.state == "RETURN_WAIT_HOME":
+            if is_main_screen:
+                outcome = self._outcome
+                self.reset()
+                return outcome
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_RETURN_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "RETURN_SEND_HOME"
+                    return None
+                outcome = self._outcome
+                self.reset()
+                return outcome
+
+        return None
+
+    def next_tx_action(self, now: float) -> tuple[str, bool] | None:
+        if self.state == "HOME_START_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "HOME_START_RELEASE"
+            return ("zpet", True)
+        if self.state == "HOME_START_RELEASE":
+            self.wait_until = now + self.HOME_WAIT_S
+            self.state = "HOME_START_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIND_SEND_DOWN":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "FIND_RELEASE_DOWN"
+            return ("sipka_dolu", True)
+        if self.state == "FIND_RELEASE_DOWN":
+            self._step_sent_at = now
+            self.wait_until = now + self.FIND_WAIT_S
+            self.state = "FIND_WAIT_PAGE"
+            return ("idle", False)
+
+        if self.state == "SUBMENU_ENTER_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "SUBMENU_ENTER_RELEASE"
+            return ("enter", True)
+        if self.state == "SUBMENU_ENTER_RELEASE":
+            self._step_sent_at = now
+            self.wait_until = now + self.SUBMENU_WAIT_S
+            self.state = "SUBMENU_ENTER_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIELD_EDIT_ENTER_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "FIELD_EDIT_ENTER_RELEASE"
+            return ("enter", True)
+        if self.state == "FIELD_EDIT_ENTER_RELEASE":
+            self.wait_until = now + self.EDIT_ENTER_WAIT_S
+            self.state = "FIELD_EDIT_ENTER_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIELD_EDIT_STEP_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "FIELD_EDIT_STEP_RELEASE"
+            return (self._step_dir, True)
+        if self.state == "FIELD_EDIT_STEP_RELEASE":
+            self.field_steps += 1
+            self.wait_until = now + self.EDIT_STEP_WAIT_S
+            self.state = "FIELD_EDIT_WAIT_VALUE"
+            return ("idle", False)
+
+        if self.state == "FIELD_EDIT_SAVE_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "FIELD_EDIT_SAVE_RELEASE"
+            return ("enter", True)
+        if self.state == "FIELD_EDIT_SAVE_RELEASE":
+            self.wait_until = now + self.EDIT_SAVE_WAIT_S
+            self.state = "FIELD_EDIT_SAVE_WAIT"
+            return ("idle", False)
+
+        if self.state == "NEXT_FIELD_SEND_UP":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "NEXT_FIELD_RELEASE_UP"
+            return ("sipka_nahoru", True)
+        if self.state == "NEXT_FIELD_RELEASE_UP":
+            self._step_sent_at = now
+            self.wait_until = now + self.SUBMENU_WAIT_S
+            self.state = "NEXT_FIELD_WAIT_UP"
+            return ("idle", False)
+
+        if self.state == "RETURN_SEND_HOME":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.state = "RETURN_RELEASE_HOME"
+            return ("zpet", True)
+        if self.state == "RETURN_RELEASE_HOME":
+            self.wait_until = now + self.HOME_WAIT_S
+            self.state = "RETURN_WAIT_HOME"
+            return ("idle", False)
+
+        return None
+
+
+from boiler_logic import (  # noqa: E402
+    DAY_KEYS_ORDER,
+    WRITABLE_PARAMETERS,
+    circular_step_direction,
+    extract_editable_param_value,
+    extract_numeric_param_value,
+    is_time_setup_page,
+    parse_menu_values,
+    parse_time_field,
+)

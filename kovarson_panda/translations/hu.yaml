@@ -2,6 +2,9 @@ configuration:
   serial_port:
     name: Soros port (USB–RS485)
     description: Az átalakító soros eszközének elérési útja, pl. /dev/ttyUSB0 vagy /dev/serial/by-id/...
+  serial_url:
+    name: Hálózati RS485 átalakító (URL)
+    description: Opcionális URL TCP/RFC2217 átalakítóhoz (socket://host:port vagy rfc2217://host:port). Kitöltéskor felülírja a serial_port értéket.
   baud_rate:
     name: Átviteli sebesség (baud)
     description: Az RS485 busz adatátviteli sebessége (Kovarson Panda esetén 57600).
@@ -32,9 +35,33 @@ configuration:
   auto_refresh_minutes:
     name: Automatikus hőmérséklet-lekérdezés időköze (perc)
     description: A kiegészítő hőmérsékletek automatikus kiolvasásának időköze percben (0 = kikapcsolva).
+  auto_read_params_on_start:
+    name: Kazán paraméterek automatikus kiolvasása indításkor
+    description: Indítás után kb. 35 másodperccel egyszer végiglépked a menün az összes paraméter beolvasásához (főképernyőn és riasztás nélkül).
+  auto_time_sync_threshold_minutes:
+    name: Automatikus óraszinkronizálás küszöbe (perc)
+    description: Automatikusan szinkronizálja a kazán óráját >= X perc eltérés esetén (0 = kikapcsolva, csak kézi gomb; legfeljebb 6 óránként).
+  panel_address:
+    name: Virtuális panel címe (1–3)
+    description: Az emulált távvezérlő panel címe az RS485 buszon (alapértelmezett 2; nem ütközhet fizikai panellel).
+  strict_crc:
+    name: Szigorú CRC-8 ellenőrzés a bejövő kereteken
+    description: Eldobja a sérült bejövő RS485 kereteket CRC-8 alapján. Csak akkor kapcsold be, ha a debug naplóban a [DEBUG][CRC] ok=True igazolt.
   allow_raw_buttons:
     name: Kazán kezelőpanel közvetlen gombjainak engedélyezése
     description: Elérhetővé teszi mind a 6 fizikai kezelőpanel-gombot (ENTER, nyilak, ki/bekapcsoló) a Home Assistantban. Normál használathoz hagyd kikapcsolva.
+  allow_parameter_write:
+    name: Kazán paraméterek írásának engedélyezése HA-ból
+    description: Engedélyezi a célhőmérséklet állítását a climate entitásban és 13 konfigurációs number entitást, lépésenkénti LCD-ellenőrzéssel.
+  enable_water_heater:
+    name: Bojler entitás (water_heater) létrehozása
+    description: Bekapcsolja a natív water_heater entitást a HMV érzékelőhöz és szivattyúhoz. Hagyd kikapcsolva, ha a bemenetet másra használod (pl. radiátorok).
+  tuv_sensor_name:
+    name: Egyéni HMV érzékelőnév
+    description: Opcionális megjelenített név a teplota_tuv entitáshoz (pl. Radiátor hőmérséklet). Üres = alapértelmezett név.
+  enable_web_ui:
+    name: Webes felület engedélyezése (Ingress)
+    description: Elérhetővé teszi az élő virtuális kazánpanelt és az RS485 diagnosztikát a Home Assistant oldalsávjában.
   language:
     name: Entitások nyelve
     description: "auto = Home Assistant nyelvének automatikus érzékelése (cs, sk, en, pl, de, hu, ru, uk, it, fr; egyéb -> en) vagy kézi választás."

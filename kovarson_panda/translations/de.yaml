@@ -2,6 +2,9 @@ configuration:
   serial_port:
     name: Serieller Port (USB–RS485)
     description: Pfad zum seriellen Konverter, z. B. /dev/ttyUSB0 oder /dev/serial/by-id/...
+  serial_url:
+    name: Netzwerk-RS485-Konverter (URL)
+    description: Optionale URL für einen TCP/RFC2217-Konverter (socket://host:port oder rfc2217://host:port). Hat Vorrang vor serial_port.
   baud_rate:
     name: Baudrate
     description: Übertragungsrate des RS485-Busses (57600 für Kovarson Panda).
@@ -32,9 +35,33 @@ configuration:
   auto_refresh_minutes:
     name: Intervall für automatischen Temperaturabruf (Min.)
     description: Intervall in Minuten zum automatischen Auslesen weiterer Temperaturen (0 = deaktiviert).
+  auto_read_params_on_start:
+    name: Kesselparameter beim Start automatisch abrufen
+    description: Durchläuft das Kesselmenü ca. 35 s nach dem Start einmalig zum Auslesen aller Parameter (auf dem Startbildschirm und ohne aktiven Alarm).
+  auto_time_sync_threshold_minutes:
+    name: Schwellenwert für automatische Zeitsynchronisation (Min.)
+    description: Synchronisiert die Kesselzeit automatisch ab einer Abweichung von >= X Minuten (0 = deaktiviert, nur manuell; max. alle 6 Stunden).
+  panel_address:
+    name: Adresse des virtuellen Bedienfelds (1–3)
+    description: Adresse des emulierten Fernbedienfelds am RS485-Bus (Standard 2; darf keinem physischen Bedienfeld entsprechen).
+  strict_crc:
+    name: Strikte CRC-8-Prüfung eingehender Frames
+    description: Verwirft beschädigte eingehende RS485-Frames anhand von CRC-8. Erst aktivieren, nachdem [DEBUG][CRC] ok=True im Debug-Log bestätigt wurde.
   allow_raw_buttons:
     name: Direkte Bedienfeld-Tasten des Kessels freigeben
     description: Stellt alle 6 physischen Bedienfeldtasten (inkl. ENTER, Pfeile und Ein/Aus) in Home Assistant bereit. Im Normalbetrieb deaktiviert lassen.
+  allow_parameter_write:
+    name: Schreiben von Kesselparametern aus HA erlauben
+    description: Aktiviert die Solltemperatur-Steuerung in der climate-Entität und 13 Konfigurations-number-Entitäten mit schrittweiser LCD-Prüfung.
+  enable_water_heater:
+    name: Warmwasser-Entität (water_heater) erstellen
+    description: Aktiviert die native water_heater-Entität für Warmwassersensor und -pumpe. Deaktiviert lassen, wenn der Eingang anders genutzt wird (z. B. Heizkörper).
+  tuv_sensor_name:
+    name: Eigener Name für Warmwassersensor
+    description: Optionaler Anzeigename für die Entität teplota_tuv (z. B. Heizkörpertemperatur). Leer = Standardname.
+  enable_web_ui:
+    name: Weboberfläche aktivieren (Ingress)
+    description: Zeigt das virtuelle Live-Bedienfeld und die RS485-Diagnose direkt in der Home-Assistant-Seitenleiste an.
   language:
     name: Sprache der Entitäten
     description: "auto = Sprache aus Home Assistant übernehmen (cs, sk, en, pl, de, hu, ru, uk, it, fr; andere -> en) oder manuell wählen."

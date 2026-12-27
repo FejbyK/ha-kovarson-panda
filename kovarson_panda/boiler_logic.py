@@ -1,0 +1,513 @@
+from dataclasses import dataclass
+import re
+
+from alarms import normalize_lcd_text
+
+TARGET_TEMP_MIN, TARGET_TEMP_MAX = 0, 120
+FAN_PCT_MIN, FAN_PCT_MAX = 0, 100
+CORRECTION_MIN, CORRECTION_MAX = -30, 30
+DURATION_MIN, DURATION_MAX = 0, 36000
+MULTIPLIER_MIN, MULTIPLIER_MAX = 0, 100
+
+_OFF_VALUES = frozenset({"VYP", "OFF", "WYL", "WYŁ", "AUS", "KI"})
+_DHW_PRIORITY_RE = re.compile(
+    r"prior\.?\s*t\.?\s*t?u\.?\s*v\.?|priorit\w*\s+t\.?\s*u\.?\s*v\.?"
+    r"|priorytet\s*c\.?\s*w\.?\s*u\.?|prior\.?\s*c\.?\s*w\.?\s*u\.?"
+    r"|dhw\s*prior"
+    r"|ww\s*prior|vorrang"
+)
+
+DAY_KEYS_ORDER: tuple[str, ...] = ("PO", "UT", "ST", "CT", "PA", "SO", "NE")
+
+_FULL_DAY_PREFIXES: tuple[tuple[str, int], ...] = (
+    ("pondel", 0), ("poniedz", 0), ("monday", 0), ("montag", 0),
+    ("uter", 1), ("wtorek", 1), ("tuesday", 1), ("dienstag", 1),
+    ("stred", 2), ("srod", 2), ("wednes", 2), ("mittwoch", 2),
+    ("ctvrt", 3), ("stvr", 3), ("czwart", 3), ("thurs", 3), ("donner", 3),
+    ("pate", 4), ("piat", 4), ("friday", 4), ("freitag", 4),
+    ("sobot", 5), ("satur", 5), ("samstag", 5),
+    ("nedel", 6), ("niedz", 6), ("sunday", 6), ("sonntag", 6),
+)
+
+DAY_CODE_ALIASES: dict[str, str] = {
+    "PO": "PO", "PN": "PO", "MO": "PO",
+    "UT": "UT", "WT": "UT", "TU": "UT", "DI": "UT",
+    "ST": "ST", "SR": "ST", "WE": "ST", "MI": "ST",
+    "CT": "CT", "CZ": "CT", "TH": "CT", "DO": "CT",
+    "PA": "PA", "PT": "PA", "FR": "PA",
+    "SO": "SO", "SB": "SO", "SA": "SO",
+    "NE": "NE", "ND": "NE", "SU": "NE",
+}
+
+
+@dataclass(frozen=True)
+class ParameterSpec:
+    key: str
+    min_val: int
+    max_val: int
+    step: int
+    unit: str | None
+    icon: str
+    device_class: str | None
+    allow_off: bool = False
+
+
+WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
+    "pozadovana_teplota_kotle_ut":  ParameterSpec("pozadovana_teplota_kotle_ut", 35, 90, 1, "°C", "mdi:thermometer", "temperature"),
+    "nocni_korekce":                ParameterSpec("nocni_korekce", -10, 10, 1, "°C", "mdi:weather-night", None),
+    "ekonomicka_korekce":           ParameterSpec("ekonomicka_korekce", -10, 0, 1, "°C", "mdi:leaf", None),
+    "teplota_zapnuti_cerpadla_ut":  ParameterSpec("teplota_zapnuti_cerpadla_ut", 25, 70, 1, "°C", "mdi:pump", "temperature", allow_off=True),
+    "teplota_vypnuti_cerpadla_tuv": ParameterSpec("teplota_vypnuti_cerpadla_tuv", 30, 80, 1, "°C", "mdi:water-boiler", "temperature", allow_off=True),
+    "doba_podavani":                ParameterSpec("doba_podavani", 1, 205, 1, "s", "mdi:timer-outline", "duration", allow_off=True),
+    "doba_mezi_podavanim":          ParameterSpec("doba_mezi_podavanim", 1, 150, 1, "s", "mdi:timer-pause-outline", "duration"),
+    "nasobek_podavani":             ParameterSpec("nasobek_podavani", 1, 20, 1, None, "mdi:multiplication", None, allow_off=True),
+    "doba_profouknuti_ventilatoru": ParameterSpec("doba_profouknuti_ventilatoru", 5, 59, 1, "s", "mdi:fan-clock", "duration", allow_off=True),
+    "doba_prestavky_ventilatoru":   ParameterSpec("doba_prestavky_ventilatoru", 1, 99, 1, "min", "mdi:fan-off", "duration"),
+    "otacky_ventilatoru":           ParameterSpec("otacky_ventilatoru", 10, 100, 1, "%", "mdi:fan", None),
+    "otacky_ventilatoru_dozor":     ParameterSpec("otacky_ventilatoru_dozor", 10, 100, 1, "%", "mdi:fan-minus", None),
+    "teplota_vypnuti_regulatoru":   ParameterSpec("teplota_vypnuti_regulatoru", 25, 35, 1, "°C", "mdi:power-standby", "temperature"),
+}
+
+
+def _in_range(value: float | int, low: float | int, high: float | int) -> bool:
+    return low <= value <= high
+
+
+def is_off_param_value(raw_value) -> bool:
+    """Return True if a raw parameter representation represents the OFF ('VYP') state."""
+    if raw_value is None or isinstance(raw_value, bool):
+        return False
+    cleaned = str(raw_value).strip()
+    return cleaned == "None" or cleaned.upper() in _OFF_VALUES
+
+
+def extract_numeric_param_value(param_key: str, raw_value) -> int | None:
+    """Extract an integer value for a writable menu parameter (None for OFF/'None')."""
+    if param_key not in WRITABLE_PARAMETERS:
+        return None
+    if isinstance(raw_value, bool) or raw_value is None:
+        return None
+    if isinstance(raw_value, (int, float)):
+        return int(round(raw_value))
+    if isinstance(raw_value, str):
+        cleaned = raw_value.strip()
+        if not cleaned or cleaned == "None" or cleaned.upper() in _OFF_VALUES:
+            return None
+        m = re.search(r"-?\d+", cleaned)
+        if m:
+            return int(m.group(0))
+    return None
+
+
+def extract_editable_param_value(param_key: str, raw_value) -> int | None:
+    """Extract editable integer value where OFF ('VYP') maps to spec.min_val - 1 for allow_off params."""
+    spec = WRITABLE_PARAMETERS.get(param_key)
+    if spec is None:
+        return None
+    if spec.allow_off:
+        if is_off_param_value(raw_value):
+            return spec.min_val - 1
+        if isinstance(raw_value, (int, float)) and not isinstance(raw_value, bool) and int(round(raw_value)) == 0:
+            return spec.min_val - 1
+    return extract_numeric_param_value(param_key, raw_value)
+
+
+def is_boiler_off_state(text: str) -> bool:
+    norm = normalize_lcd_text(text)
+    if not norm:
+        return False
+    return (
+        "vypnut" in norm
+        or "wylacz" in norm
+        or norm in ("off", "wyl", "aus", "stopped", "gestoppt")
+    )
+
+
+def is_boiler_heating_state(text: str) -> bool:
+    norm = normalize_lcd_text(text)
+    if not norm:
+        return False
+    return any(
+        w in norm
+        for w in (
+            "regulac", "topen", "roztop", "kuren",
+            "praca", "rozpal", "grzan", "regul",
+            "heat", "run", "ignit",
+            "heiz", "betrieb", "zund",
+        )
+    )
+
+
+def _is_time_setup(title: str) -> bool:
+    return (
+        ("nastaveni" in title and "casu" in title)
+        or ("ustaw" in title and "czas" in title)
+        or ("time" in title and "set" in title)
+        or ("zeit" in title and "einst" in title)
+    )
+
+
+def _is_service_menu(title: str) -> bool:
+    return (
+        ("servisni" in title and "nastaveni" in title)
+        or ("serwis" in title and "ustaw" in title)
+        or ("service" in title and "set" in title)
+        or ("service" in title and "einst" in title)
+    )
+
+
+def _is_controller_shutoff(title: str) -> bool:
+    return (
+        ("teplot" in title and "vypnut" in title and "regulat" in title)
+        or ("temp" in title and "wylacz" in title and "sterow" in title)
+        or (("shutoff" in title or "turn off" in title) and ("control" in title or "regulat" in title))
+        or ("abschalt" in title and "regler" in title)
+    )
+
+
+def _is_fan_standby_speed(title: str) -> bool:
+    return (
+        ("otack" in title and "ventilat" in title and "dozor" in title)
+        or ("obrot" in title and "wentyl" in title and "podtrzym" in title)
+        or ("fan" in title and ("standby" in title or "hold" in title or "maint" in title))
+        or ("geblas" in title and ("standby" in title or "erhalt" in title))
+    )
+
+
+def _is_fan_speed(title: str) -> bool:
+    return (
+        ("otack" in title and "ventilat" in title and "dozor" not in title)
+        or ("obrot" in title and "wentyl" in title and "podtrzym" not in title)
+        or ("fan" in title and "speed" in title and "standby" not in title and "hold" not in title)
+        or ("geblas" in title and "drehzahl" in title and "standby" not in title)
+    )
+
+
+def _is_fan_pause(title: str) -> bool:
+    return (
+        ("dob" in title and "prestavk" in title and "ventilat" in title)
+        or ("czas" in title and "przerw" in title and "wentyl" in title)
+        or ("fan" in title and "pause" in title)
+        or ("geblas" in title and "pause" in title)
+    )
+
+
+def _is_fan_purge(title: str) -> bool:
+    return (
+        ("dob" in title and "profouk" in title and "ventilat" in title)
+        or ("czas" in title and "przedmuch" in title and "wentyl" in title)
+        or ("fan" in title and ("purge" in title or "blow" in title))
+        or ("geblas" in title and "ausblas" in title)
+    )
+
+
+def _is_feed_multiplier(title: str) -> bool:
+    return (
+        ("nasobek" in title and "podavan" in title)
+        or ("krotnos" in title and "podawan" in title)
+        or ("feed" in title and "multipl" in title)
+        or ("forder" in title and "multiplik" in title)
+    )
+
+
+def _is_feed_pause(title: str) -> bool:
+    return (
+        ("dob" in title and "mezi" in title and "podavan" in title)
+        or ("przerw" in title and "podawan" in title)
+        or ("feed" in title and "pause" in title)
+        or ("forder" in title and "pause" in title)
+    )
+
+
+def _is_feed_duration(title: str) -> bool:
+    return (
+        ("dob" in title and "podavan" in title and "mezi" not in title)
+        or ("czas" in title and "podawan" in title and "przerw" not in title and "krotnos" not in title)
+        or ("feed" in title and ("time" in title or "durat" in title) and "pause" not in title)
+        or ("forder" in title and "zeit" in title and "pause" not in title)
+    )
+
+
+def _is_dhw_pump_stop(title: str) -> bool:
+    return (
+        ("t.u.v." in title and "vyp" in title)
+        or (("c.w.u." in title or "cwu" in title) and ("wyl" in title or "temp" in title))
+        or ("dhw" in title and ("stop" in title or "off" in title or "shut" in title))
+        or (("warmwasser" in title or "ww" in title) and "abschalt" in title)
+    )
+
+
+def _is_ch_pump_start(title: str) -> bool:
+    return (
+        ("teplot" in title and "zapnut" in title and "cerpadl" in title)
+        or ("temp" in title and "zalacz" in title and "pomp" in title)
+        or (("ch" in title or "heat" in title) and "pump" in title and "start" in title)
+        or ("heiz" in title and "pump" in title and "einschalt" in title)
+    )
+
+
+def _is_eco_correction(title: str) -> bool:
+    return (
+        ("ekonomick" in title and "korekc" in title)
+        or ("korekt" in title and "eko" in title)
+        or ("eco" in title and ("offset" in title or "corr" in title))
+        or ("oko" in title and "korr" in title)
+    )
+
+
+def _is_night_correction(title: str) -> bool:
+    return (
+        ("nocn" in title and "korekc" in title)
+        or ("korekt" in title and "noc" in title)
+        or ("night" in title and ("offset" in title or "corr" in title))
+        or ("nacht" in title and "korr" in title)
+    )
+
+
+def _is_target_boiler_temp(title: str) -> bool:
+    return (
+        ("pozadovan" in title and "teplot" in title and "kotl" in title)
+        or ("zadan" in title and "temp" in title and "kotl" in title)
+        or ("target" in title and ("boiler" in title or "ch" in title) and "temp" in title)
+        or ("soll" in title and "kessel" in title and "temp" in title)
+    )
+
+
+def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str, object]:
+    """Vyčte hodnoty z 4řádkového snímku menu (CS/SK/PL/EN/DE) včetně stavu VYP."""
+    l0, l1, l2, l3 = snapshot
+    title = normalize_lcd_text(f"{l0} {l1} {l2}")
+    val_str = l3.strip()
+    is_off = val_str.upper() in _OFF_VALUES
+    result: dict[str, object] = {}
+
+    if _is_time_setup(title):
+        m = re.search(r"\d{1,2}:\d{2}\s+([A-Za-z]{2})", val_str)
+        if m:
+            raw_day = m.group(1).upper()
+            canon_day = DAY_CODE_ALIASES.get(raw_day, raw_day)
+            result["den_v_tydnu"] = tr["day_names"].get(canon_day, raw_day)
+
+    elif _is_service_menu(title):
+        if val_str.lower().startswith("v"):
+            fw = f"{val_str} ({l2})" if l2 else val_str
+            result["verze_fw"] = fw
+
+    elif _is_controller_shutoff(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["teplota_vypnuti_regulatoru"] = val
+
+    elif _is_fan_standby_speed(title):
+        m = re.search(r"(\d+)\s*%", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
+                result["otacky_ventilatoru_dozor"] = val
+
+    elif _is_fan_speed(title):
+        m = re.search(r"(\d+)\s*%", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
+                result["otacky_ventilatoru"] = val
+
+    elif _is_fan_pause(title):
+        m = re.search(r"(\d+)\s*min", val_str, re.IGNORECASE)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, DURATION_MIN, DURATION_MAX):
+                result["doba_prestavky_ventilatoru"] = val
+
+    elif _is_fan_purge(title):
+        if is_off:
+            result["doba_profouknuti_ventilatoru"] = 0
+        else:
+            m = re.search(r"(\d+)\s*s$", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, DURATION_MIN, DURATION_MAX):
+                    result["doba_profouknuti_ventilatoru"] = val
+
+    elif _is_feed_multiplier(title):
+        if is_off:
+            result["nasobek_podavani"] = 0
+        elif re.fullmatch(r"\d+", val_str):
+            val = int(val_str)
+            if _in_range(val, MULTIPLIER_MIN, MULTIPLIER_MAX):
+                result["nasobek_podavani"] = val
+
+    elif _is_feed_pause(title):
+        m = re.search(r"(\d+)m\s*:\s*(\d+)s", val_str, re.IGNORECASE)
+        if m:
+            total_sec = int(m.group(1)) * 60 + int(m.group(2))
+            if _in_range(total_sec, DURATION_MIN, DURATION_MAX):
+                result["doba_mezi_podavanim"] = total_sec
+
+    elif _is_feed_duration(title):
+        if is_off:
+            result["doba_podavani"] = 0
+        else:
+            m = re.search(r"(\d+)\s*s$", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, DURATION_MIN, DURATION_MAX):
+                    result["doba_podavani"] = val
+
+    elif _is_dhw_pump_stop(title):
+        if is_off:
+            result["teplota_vypnuti_cerpadla_tuv"] = tr["off_label"]
+        elif "°C" in val_str:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m and _in_range(int(m.group(1)), TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["teplota_vypnuti_cerpadla_tuv"] = val_str
+
+    elif _is_ch_pump_start(title):
+        if is_off:
+            result["teplota_zapnuti_cerpadla_ut"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_zapnuti_cerpadla_ut"] = val
+
+    elif _is_eco_correction(title):
+        m = re.search(r"(-?\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, CORRECTION_MIN, CORRECTION_MAX):
+                result["ekonomicka_korekce"] = val
+
+    elif _is_night_correction(title):
+        m = re.search(r"(-?\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, CORRECTION_MIN, CORRECTION_MAX):
+                result["nocni_korekce"] = val
+
+    elif _is_target_boiler_temp(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["pozadovana_teplota_kotle_ut"] = val
+
+    return result
+
+
+def is_time_setup_page(snapshot: tuple[str, str, str, str]) -> bool:
+    """Zjistí, zda je zobrazena obrazovka nastavení času."""
+    return _is_time_setup(normalize_lcd_text(" ".join(snapshot[:3])))
+
+
+def compute_clock_drift_minutes(boiler_hhmm: str, now_dt) -> int | None:
+    """Spočítá odchylku času kotle od lokálního času v minutách ([-720, +720])."""
+    m = re.match(r"^\s*(\d{1,2}):(\d{2})\s*$", str(boiler_hhmm))
+    if not m:
+        return None
+    h, minute = int(m.group(1)), int(m.group(2))
+    if not (0 <= h <= 23 and 0 <= minute <= 59):
+        return None
+    diff = (h * 60 + minute) - (now_dt.hour * 60 + now_dt.minute)
+    if diff > 720:
+        diff -= 1440
+    elif diff < -720:
+        diff += 1440
+    return diff
+
+
+def parse_time_field(snapshot: tuple[str, str, str, str], field: str) -> int | None:
+    """Vyčte hodnotu pole 'hour' (0..23), 'minute' (0..59) nebo 'day' (0..6 = PO..NE)."""
+    l3 = snapshot[3].strip()
+    norm_l3 = normalize_lcd_text(l3)
+    if not norm_l3:
+        return None
+
+    if field == "hour":
+        m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", l3)
+        if m:
+            v = int(m.group(1))
+            return v if 0 <= v <= 23 else None
+        m = re.search(r"\b(\d{1,2})\b", l3)
+        if m:
+            v = int(m.group(1))
+            return v if 0 <= v <= 23 else None
+        return None
+
+    if field == "minute":
+        m = re.search(r"(\d{1,2})\s*:\s*(\d{2})", l3)
+        if m:
+            v = int(m.group(2))
+            return v if 0 <= v <= 59 else None
+        m = re.search(r"\b(\d{1,2})\b", l3)
+        if m:
+            v = int(m.group(1))
+            return v if 0 <= v <= 59 else None
+        return None
+
+    if field == "day":
+        cleaned = re.sub(r"\d{1,2}\s*:\s*\d{2}", " ", norm_l3)
+        for token in re.findall(r"[a-z]+", cleaned):
+            up = token.upper()
+            if up in DAY_CODE_ALIASES:
+                return DAY_KEYS_ORDER.index(DAY_CODE_ALIASES[up])
+            for prefix, day_idx in _FULL_DAY_PREFIXES:
+                if token.startswith(prefix):
+                    return day_idx
+        return None
+
+    return None
+
+
+def circular_step_direction(current: int, target: int, modulo: int) -> str:
+    """Vybere kratší směr krokování v kruhovém rozsahu (např. 23 -> 0 šipkou nahoru)."""
+    up_dist = (target - current) % modulo
+    down_dist = (current - target) % modulo
+    return "sipka_nahoru" if up_dist <= down_dist else "sipka_dolu"
+
+
+def detect_dhw_priority(snapshot: tuple[str, str, str, str], is_main_screen: bool) -> bool | None:
+    """Zjistí z hlavní obrazovky indikaci priority TUV (PRIOR. Ttuv); mimo ni vrací None."""
+    if not is_main_screen:
+        return None
+    norm = normalize_lcd_text(" ".join(snapshot[1:4]))
+    return bool(_DHW_PRIORITY_RE.search(norm))
+
+
+def format_lcd_preview(snapshot: tuple[str, str, str, str], is_main_screen: bool) -> tuple[str, dict]:
+    """Vytvoří stav (max 255 znaků) a JSON atributy pro entitu živého náhledu LCD displeje."""
+    non_empty = [line for line in snapshot if line]
+    state = (" | ".join(non_empty) if non_empty else "—")[:255]
+    attrs = {
+        "line_1": snapshot[0],
+        "line_2": snapshot[1],
+        "line_3": snapshot[2],
+        "line_4": snapshot[3],
+        "screen": "\n".join(snapshot),
+        "is_main_screen": bool(is_main_screen),
+    }
+    return state, attrs
+
+
+def _normalize_mode_token(text: str) -> str:
+    norm = normalize_lcd_text(text)
+    norm = re.sub(r"\s*/\s*", "/", norm)
+    return re.sub(r"\s+", " ", norm).strip()
+
+
+def resolve_preset_mode_code(payload: str, tr: dict) -> str | None:
+    """Přeloží kód nebo lokalizovaný název režimu z HA na kanonický kód kotle."""
+    norm = _normalize_mode_token(payload)
+    if not norm:
+        return None
+    for code, label in tr["mode_names"].items():
+        if norm == _normalize_mode_token(code) or norm == _normalize_mode_token(label):
+            return code.upper()
+    return None
+
+
+# Backwards compatibility re-export (moved to state_machine.py)
+from state_machine import PresetModeController  # noqa: E402, F401

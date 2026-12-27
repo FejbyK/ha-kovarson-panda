@@ -2,6 +2,9 @@ configuration:
   serial_port:
     name: Sériový port (USB–RS485)
     description: Cesta k sériovému portu prevodníka, napr. /dev/ttyUSB0 alebo /dev/serial/by-id/...
+  serial_url:
+    name: Sieťový RS485 prevodník (URL)
+    description: Voliteľná URL sieťového prevodníka (socket://host:port alebo rfc2217://host:port). Ak je vyplnená, má prednosť pred serial_port.
   baud_rate:
     name: Prenosová rýchlosť (baud)
     description: Rýchlosť komunikácie po zbernici RS485 (pre Kovarson Panda 57600).
@@ -32,9 +35,33 @@ configuration:
   auto_refresh_minutes:
     name: Interval automatického načítania teplôt (min)
     description: Interval načítania doplnkových teplôt v minútach (0 = vypnuté).
+  auto_read_params_on_start:
+    name: Automaticky načítať parametre po štarte
+    description: Jednorazovo prejde menu kotla cca 35 s po štarte a načíta všetky parametre (ak je displej na hlavnej obrazovke a bez alarmu).
+  auto_time_sync_threshold_minutes:
+    name: Prah automatickej synchronizácie času (min)
+    description: Pri odchýlke času kotla >= X minút vykoná automatickú synchronizáciu (0 = vypnuté, iba ručné tlačidlo; max. raz za 6 hodín).
+  panel_address:
+    name: Adresa virtuálneho panela (1–3)
+    description: Adresa emulovaného diaľkového panela na zbernici RS485 (predvolené 2; nesmie kolidovať s fyzickým panelom).
+  strict_crc:
+    name: Prísna kontrola CRC-8 prichádzajúcich rámcov
+    description: Zahadzuje poškodené prichádzajúce rámce RS485 podľa CRC-8. Zapnite až po overení v debug logu ([DEBUG][CRC] ok=True).
   allow_raw_buttons:
     name: Povoliť priame tlačidlá panelu kotla
     description: Sprístupní v Home Assistante všetkých 6 fyzických tlačidiel panelu (vrátane ENTER, šípok a vypínača). Pre bežnú prevádzku nechajte vypnuté.
+  allow_parameter_write:
+    name: Povoliť zápis parametrov kotla z HA
+    description: Sprístupní nastavenie cieľovej teploty v entite climate a 13 konfiguračných number entít s overením každého kroku na LCD displeji.
+  enable_water_heater:
+    name: Vytvoriť entitu bojlera (water_heater)
+    description: Zapne natívnu entitu water_heater pre snímač a čerpadlo TÚV. Nechajte vypnuté, ak vstup TÚV používate na iný účel (napr. radiátory).
+  tuv_sensor_name:
+    name: Vlastný názov snímača TÚV
+    description: Voliteľný vlastný názov entity teplota_tuv (napr. Teplota radiátorov). Prázdne = predvolený preložený názov.
+  enable_web_ui:
+    name: Zapnúť webové rozhranie (Ingress)
+    description: Sprístupní živý virtuálny panel kotla a RS485 diagnostiku priamo v bočnom paneli Home Assistantu.
   language:
     name: Jazyk entít
     description: "auto = automaticky podľa jazyka Home Assistantu (cs, sk, en, pl, de, hu, ru, uk, it, fr; ostatné -> en), alebo manuálna voľba."

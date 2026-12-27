@@ -1,0 +1,266 @@
+from datetime import datetime
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kovarson_panda")))
+
+from boiler_logic import (
+    PresetModeController,
+    circular_step_direction,
+    compute_clock_drift_minutes,
+    detect_dhw_priority,
+    format_lcd_preview,
+    is_boiler_heating_state,
+    is_boiler_off_state,
+    parse_menu_values,
+    parse_time_field,
+    resolve_preset_mode_code,
+)
+from i18n import TRANSLATIONS
+
+
+class TestBoilerLogic(unittest.TestCase):
+    def setUp(self):
+        self.tr_cs = TRANSLATIONS["cs"]
+        self.tr_en = TRANSLATIONS["en"]
+
+    def test_parse_menu_values_all_15_screens(self):
+        cases = [
+            (("NASTAVENI CASU", "", "", "21:55 PO"), {"den_v_tydnu": "Pondělí"}),
+            (("SERVISNI", "NASTAVENI", "PANDA", "v1.23"), {"verze_fw": "v1.23 (PANDA)"}),
+            (("TEPLOTA", "VYPNUTI", "REGULATORU", "30 °C"), {"teplota_vypnuti_regulatoru": 30}),
+            (("OTACKY", "VENTILATORU", "V DOZORU", "40 %"), {"otacky_ventilatoru_dozor": 40}),
+            (("OTACKY", "VENTILATORU", "", "55 %"), {"otacky_ventilatoru": 55}),
+            (("DOBA", "PRESTAVKY", "VENTILATORU", "10 min"), {"doba_prestavky_ventilatoru": 10}),
+            (("DOBA", "PROFOUKNUTI", "VENTILATORU", "15 s"), {"doba_profouknuti_ventilatoru": 15}),
+            (("NASOBEK", "PODAVANI", "", "4"), {"nasobek_podavani": 4}),
+            (("DOBA MEZI", "PODAVANIM", "", "1m:20s"), {"doba_mezi_podavanim": 80}),
+            (("DOBA", "PODAVANI", "", "12 s"), {"doba_podavani": 12}),
+            (("T.U.V.", "VYP.", "CERPADLA", "55 °C"), {"teplota_vypnuti_cerpadla_tuv": "55 °C"}),
+            (("TEPLOTA", "ZAPNUTI", "CERPADLA", "40 °C"), {"teplota_zapnuti_cerpadla_ut": 40}),
+            (("EKONOMICKA", "KOREKCE", "", "-5 °C"), {"ekonomicka_korekce": -5}),
+            (("NOCNI", "KOREKCE", "", "-3 °C"), {"nocni_korekce": -3}),
+            (("POZADOVANA", "TEPLOTA", "KOTLE", "60 °C"), {"pozadovana_teplota_kotle_ut": 60}),
+        ]
+        for snap, expected in cases:
+            with self.subTest(snap=snap):
+                self.assertEqual(parse_menu_values(snap, self.tr_cs), expected)
+
+    def test_parse_menu_values_diacritics_resilient(self):
+        snap = ("POŽADOVANÁ", "TEPLOTA", "KOTLE", "62 °C")
+        self.assertEqual(parse_menu_values(snap, self.tr_cs), {"pozadovana_teplota_kotle_ut": 62})
+
+    def test_parse_menu_values_multilingual_pl_en_de(self):
+        cases = [
+            (("TEMPERATURA", "ZADANA", "KOTLA", "58 °C"), {"pozadovana_teplota_kotle_ut": 58}),
+            (("USTAWIENIE", "CZASU", "", "12:30 PN"), {"den_v_tydnu": "Pondělí"}),
+            (("OBROTY", "WENTYLATORA", "PODTRZYMANIE", "35 %"), {"otacky_ventilatoru_dozor": 35}),
+            (("TARGET", "BOILER", "TEMP", "64 °C"), {"pozadovana_teplota_kotle_ut": 64}),
+            (("TIME", "SETTINGS", "", "08:00 MO"), {"den_v_tydnu": "Pondělí"}),
+            (("FAN", "SPEED", "", "50 %"), {"otacky_ventilatoru": 50}),
+            (("SOLL", "KESSEL", "TEMP", "61 °C"), {"pozadovana_teplota_kotle_ut": 61}),
+            (("ZEIT", "EINSTELLUNG", "", "09:15 DI"), {"den_v_tydnu": "Úterý"}),
+            (("ECO", "OFFSET", "", "-4 °C"), {"ekonomicka_korekce": -4}),
+            (("NACHT", "KORREKTUR", "", "-2 °C"), {"nocni_korekce": -2}),
+        ]
+        for snap, expected in cases:
+            with self.subTest(snap=snap):
+                self.assertEqual(parse_menu_values(snap, self.tr_cs), expected)
+
+        self.assertTrue(is_boiler_off_state("WYŁĄCZONY"))
+        self.assertTrue(is_boiler_off_state("AUS"))
+        self.assertTrue(is_boiler_off_state("Stopped"))
+        self.assertTrue(is_boiler_heating_state("PRACA"))
+        self.assertTrue(is_boiler_heating_state("HEIZEN"))
+        self.assertTrue(is_boiler_heating_state("Heating"))
+
+    def test_parse_menu_values_all_five_off_cases(self):
+        for off_word in ("VYP", "OFF", "WYŁ", "AUS", "KI"):
+            with self.subTest(off_word=off_word):
+                self.assertEqual(
+                    parse_menu_values(("DOBA", "PROFOUKNUTI", "VENTILATORU", off_word), self.tr_cs),
+                    {"doba_profouknuti_ventilatoru": 0},
+                )
+                self.assertEqual(
+                    parse_menu_values(("NASOBEK", "PODAVANI", "", off_word), self.tr_cs),
+                    {"nasobek_podavani": 0},
+                )
+                self.assertEqual(
+                    parse_menu_values(("DOBA", "PODAVANI", "", off_word), self.tr_cs),
+                    {"doba_podavani": 0},
+                )
+                self.assertEqual(
+                    parse_menu_values(("TEPLOTA", "ZAPNUTI", "CERPADLA", off_word), self.tr_cs),
+                    {"teplota_zapnuti_cerpadla_ut": "None"},
+                )
+                self.assertEqual(
+                    parse_menu_values(("T.U.V.", "VYP.", "CERPADLA", off_word), self.tr_cs),
+                    {"teplota_vypnuti_cerpadla_tuv": "VYP"},
+                )
+                self.assertEqual(
+                    parse_menu_values(("T.U.V.", "VYP.", "CERPADLA", off_word), self.tr_en),
+                    {"teplota_vypnuti_cerpadla_tuv": "OFF"},
+                )
+
+    def test_parse_menu_values_out_of_range_rejected(self):
+        cases = [
+            ("POZADOVANA", "TEPLOTA", "KOTLE", "150 °C"),
+            ("OTACKY", "VENTILATORU", "", "120 %"),
+            ("EKONOMICKA", "KOREKCE", "", "-50 °C"),
+            ("NASOBEK", "PODAVANI", "", "150"),
+            ("DOBA", "PODAVANI", "", "40000 s"),
+        ]
+        for snap in cases:
+            with self.subTest(snap=snap):
+                self.assertEqual(parse_menu_values(snap, self.tr_cs), {})
+
+    def test_detect_dhw_priority(self):
+        self.assertTrue(detect_dhw_priority(("21:55 NOR", "Tzad=60°C", "PRIOR. Ttuv", "Regulace"), True))
+        self.assertFalse(detect_dhw_priority(("21:55 NOR", "Tzad=60°C", "", "Regulace"), True))
+        self.assertIsNone(detect_dhw_priority(("21:55 NOR", "Tzad=60°C", "PRIOR. Ttuv", "Regulace"), False))
+
+    def test_format_lcd_preview(self):
+        snap = ("21:55 NOR", "Tzad=60°C", "", "Dozor")
+        state, attrs = format_lcd_preview(snap, True)
+        self.assertEqual(state, "21:55 NOR | Tzad=60°C | Dozor")
+        self.assertEqual(
+            attrs,
+            {
+                "line_1": "21:55 NOR",
+                "line_2": "Tzad=60°C",
+                "line_3": "",
+                "line_4": "Dozor",
+                "screen": "21:55 NOR\nTzad=60°C\n\nDozor",
+                "is_main_screen": True,
+            },
+        )
+        blank_state, _ = format_lcd_preview(("", "", "", ""), False)
+        self.assertEqual(blank_state, "—")
+
+    def test_format_lcd_preview_clamped_to_255(self):
+        snap = ("A" * 100, "B" * 100, "C" * 100, "D" * 100)
+        state, _ = format_lcd_preview(snap, False)
+        self.assertEqual(len(state), 255)
+
+    def test_resolve_preset_mode_code(self):
+        self.assertEqual(resolve_preset_mode_code("Ekonomický", self.tr_cs), "EKO")
+        self.assertEqual(resolve_preset_mode_code("Den / Noc", self.tr_cs), "D/N")
+        self.assertEqual(resolve_preset_mode_code("Den/Noc", self.tr_cs), "D/N")
+        self.assertEqual(resolve_preset_mode_code("Room thermostat", self.tr_en), "TERM")
+        self.assertEqual(resolve_preset_mode_code("kal", self.tr_cs), "KAL")
+        self.assertIsNone(resolve_preset_mode_code("invalid_mode", self.tr_cs))
+        self.assertIsNone(resolve_preset_mode_code("   ", self.tr_cs))
+
+    def test_preset_mode_controller_already_active(self):
+        ctrl = PresetModeController()
+        self.assertFalse(ctrl.start("NOR", is_main_screen=True, current_code="NOR"))
+        self.assertFalse(ctrl.active)
+
+    def test_preset_mode_controller_multistep_happy_path(self):
+        ctrl = PresetModeController()
+        self.assertTrue(ctrl.start("KAL", is_main_screen=True, current_code="NOR"))
+        tx = []
+        t = 10.0
+
+        # Step 1: NOR -> EKO
+        tx.append(ctrl.next_tx_action(t))
+        tx.append(ctrl.next_tx_action(t + 0.1))
+        tx.append(ctrl.next_tx_action(t + 0.2))
+        self.assertIsNone(ctrl.tick(t + 0.3, True, "EKO"))
+
+        # Step 2: EKO -> D/N
+        tx.append(ctrl.next_tx_action(t + 0.4))
+        tx.append(ctrl.next_tx_action(t + 0.5))
+        tx.append(ctrl.next_tx_action(t + 0.6))
+        self.assertIsNone(ctrl.tick(t + 0.7, True, "D/N"))
+
+        # Step 3: D/N -> KAL
+        tx.append(ctrl.next_tx_action(t + 0.8))
+        tx.append(ctrl.next_tx_action(t + 0.9))
+        tx.append(ctrl.next_tx_action(t + 1.0))
+        self.assertEqual(ctrl.tick(t + 1.1, True, "KAL"), "done")
+        self.assertFalse(ctrl.active)
+        self.assertEqual(
+            tx,
+            [("zmena_rezimu", True), ("zmena_rezimu", True), ("idle", False)] * 3,
+        )
+
+    def test_preset_mode_controller_starts_from_menu(self):
+        ctrl = PresetModeController()
+        self.assertTrue(ctrl.start("EKO", is_main_screen=False, current_code="NOR"))
+        self.assertEqual(ctrl.next_tx_action(1.0), ("zpet", True))
+        self.assertEqual(ctrl.next_tx_action(1.1), ("zpet", True))
+        self.assertEqual(ctrl.next_tx_action(1.2), ("idle", False))
+        self.assertIsNone(ctrl.tick(1.3, True, "NOR"))
+        self.assertEqual(ctrl.next_tx_action(1.4), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(1.5), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(1.6), ("idle", False))
+        self.assertEqual(ctrl.tick(1.7, True, "EKO"), "done")
+        self.assertFalse(ctrl.active)
+
+    def test_preset_mode_controller_detects_unreachable_mode_loop(self):
+        ctrl = PresetModeController()
+        self.assertTrue(ctrl.start("TERM", is_main_screen=True, current_code="NOR"))
+        for next_code in ("EKO", "D/N"):
+            ctrl.next_tx_action(0.0)
+            ctrl.next_tx_action(0.1)
+            ctrl.next_tx_action(0.2)
+            self.assertIsNone(ctrl.tick(0.3, True, next_code))
+
+        ctrl.next_tx_action(1.0)
+        ctrl.next_tx_action(1.1)
+        ctrl.next_tx_action(1.2)
+        self.assertEqual(ctrl.tick(1.3, True, "NOR"), "aborted")
+        self.assertFalse(ctrl.active)
+        self.assertIn("TERM", ctrl.last_message)
+
+    def test_preset_mode_controller_timeout_aborts_after_retries(self):
+        ctrl = PresetModeController()
+        self.assertTrue(ctrl.start("EKO", is_main_screen=True, current_code="NOR"))
+        t = 0.0
+        for attempt in range(ctrl.MAX_STALL_RETRIES + 1):
+            ctrl.next_tx_action(t)
+            ctrl.next_tx_action(t + 0.1)
+            ctrl.next_tx_action(t + 0.2)
+            outcome = ctrl.tick(t + 3.0, True, "NOR")
+            if attempt < ctrl.MAX_STALL_RETRIES:
+                self.assertIsNone(outcome)
+            else:
+                self.assertEqual(outcome, "aborted")
+            t += 4.0
+        self.assertFalse(ctrl.active)
+
+    def test_clock_drift_minutes(self):
+        self.assertEqual(compute_clock_drift_minutes("21:55", datetime(2026, 12, 27, 21, 55)), 0)
+        self.assertEqual(compute_clock_drift_minutes("21:57", datetime(2026, 12, 27, 21, 55)), 2)
+        self.assertEqual(compute_clock_drift_minutes("21:52", datetime(2026, 12, 27, 21, 55)), -3)
+        self.assertEqual(compute_clock_drift_minutes("23:59", datetime(2026, 12, 28, 0, 1)), -2)
+        self.assertEqual(compute_clock_drift_minutes("00:01", datetime(2026, 12, 27, 23, 59)), 2)
+        self.assertIsNone(compute_clock_drift_minutes("99:00", datetime(2026, 12, 27, 21, 55)))
+        self.assertIsNone(compute_clock_drift_minutes("bad", datetime(2026, 12, 27, 21, 55)))
+
+    def test_parse_time_field(self):
+        self.assertEqual(parse_time_field(("NASTAVENI", "HODIN", "", "23:58"), "hour"), 23)
+        self.assertEqual(parse_time_field(("NASTAVENI", "HODIN", "", "7"), "hour"), 7)
+        self.assertEqual(parse_time_field(("NASTAVENI", "MINUT", "", "23:58"), "minute"), 58)
+        self.assertEqual(parse_time_field(("NASTAVENI", "MINUT", "", "05"), "minute"), 5)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "23:58 PO"), "day"), 0)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "PN"), "day"), 0)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "MO"), "day"), 0)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "DI"), "day"), 1)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "Neděle"), "day"), 6)
+        self.assertEqual(parse_time_field(("NASTAVENI", "DNE", "", "Wednesday"), "day"), 2)
+        self.assertIsNone(parse_time_field(("NASTAVENI", "HODIN", "", "  "), "hour"))
+
+    def test_circular_step_direction(self):
+        self.assertEqual(circular_step_direction(23, 0, 24), "sipka_nahoru")
+        self.assertEqual(circular_step_direction(0, 23, 24), "sipka_dolu")
+        self.assertEqual(circular_step_direction(58, 1, 60), "sipka_nahoru")
+        self.assertEqual(circular_step_direction(1, 58, 60), "sipka_dolu")
+        self.assertEqual(circular_step_direction(6, 0, 7), "sipka_nahoru")
+        self.assertEqual(circular_step_direction(0, 6, 7), "sipka_dolu")
+
+
+if __name__ == "__main__":
+    unittest.main()

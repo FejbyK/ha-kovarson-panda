@@ -1,0 +1,67 @@
+blueprint:
+  name: Kovarson Panda – Notifikace při alarmu kotle
+  description: >
+    Odešle okamžitou notifikaci na mobilní aplikaci Home Assistant při aktivaci
+    alarmu nebo poruše čidla kotle Kovarson Panda (včetně typu alarmu a textu z LCD displeje).
+  domain: automation
+  input:
+    alarm_sensor:
+      name: Binární senzor alarmu kotle
+      description: Obvykle binary_sensor.kovarson_panda_alarm_kotle (nebo ekvivalent podle jazyka).
+      selector:
+        entity:
+          filter:
+            domain: binary_sensor
+    alarm_type_sensor:
+      name: Senzor typu alarmu
+      description: Obvykle sensor.kovarson_panda_typ_alarmu.
+      selector:
+        entity:
+          filter:
+            domain: sensor
+    notify_device:
+      name: Cílové zařízení pro notifikaci
+      description: Telefon nebo tablet s aplikací Home Assistant Companion.
+      selector:
+        device:
+          filter:
+            integration: mobile_app
+    repeat_minutes:
+      name: Interval připomenutí (min)
+      description: Jak často opakovat notifikaci, pokud alarm stále trvá (0 = pouze jednou).
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 120
+          unit_of_measurement: min
+          mode: box
+
+mode: restart
+
+trigger:
+  - platform: state
+    entity_id: !input alarm_sensor
+    to: "on"
+
+action:
+  - variables:
+      alarm_type_entity: !input alarm_type_sensor
+      alarm_sensor_entity: !input alarm_sensor
+      repeat_min: !input repeat_minutes
+  - repeat:
+      sequence:
+        - domain: mobile_app
+          type: notify
+          device_id: !input notify_device
+          title: "Kovarson Panda – ALARM kotle!"
+          message: >-
+            Typ: {{ states(alarm_type_entity) }}.
+            LCD: {{ state_attr(alarm_type_entity, 'raw_text') or '—' }}
+        - condition: template
+          value_template: "{{ repeat_min | int > 0 }}"
+        - delay:
+            minutes: "{{ repeat_min | int }}"
+      while:
+        - condition: template
+          value_template: "{{ repeat_min | int > 0 and is_state(alarm_sensor_entity, 'on') }}"

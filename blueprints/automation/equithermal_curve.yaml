@@ -1,0 +1,114 @@
+blueprint:
+  name: Kovarson Panda – Ekvitermní regulace cílové teploty (Tzad)
+  description: >
+    Automaticky upravuje požadovanou teplotu kotle (Tzad) podle venkovní teploty
+    pomocí 2-bodové ekvitermní křivky. Vyžaduje povolený zápis parametrů
+    (allow_parameter_write: true) v konfiguraci doplňku.
+  domain: automation
+  input:
+    outdoor_temp_sensor:
+      name: Senzor venkovní teploty
+      selector:
+        entity:
+          filter:
+            domain: sensor
+            device_class: temperature
+    boiler_climate:
+      name: Entita climate kotle
+      description: Obvykle climate.kovarson_panda_kotel.
+      selector:
+        entity:
+          filter:
+            domain: climate
+    boiler_alarm_sensor:
+      name: Binární senzor alarmu kotle
+      description: Pojistka – při aktivním alarmu se teplota nemění.
+      selector:
+        entity:
+          filter:
+            domain: binary_sensor
+    outdoor_warm:
+      name: Venkovní teplota – teplo (°C)
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 25
+          unit_of_measurement: "°C"
+    boiler_temp_warm:
+      name: Cílová teplota kotle při teple (°C)
+      default: 45
+      selector:
+        number:
+          min: 35
+          max: 80
+          unit_of_measurement: "°C"
+    outdoor_cold:
+      name: Venkovní teplota – mráz (°C)
+      default: -15
+      selector:
+        number:
+          min: -35
+          max: 0
+          unit_of_measurement: "°C"
+    boiler_temp_cold:
+      name: Cílová teplota kotle při mrazu (°C)
+      default: 72
+      selector:
+        number:
+          min: 45
+          max: 90
+          unit_of_measurement: "°C"
+    min_temp_delta:
+      name: Minimální změna pro zápis (°C)
+      description: Zabraňuje zbytečnému klikání na panel kotle při drobných výkyvech.
+      default: 2
+      selector:
+        number:
+          min: 1
+          max: 10
+          unit_of_measurement: "°C"
+
+mode: single
+
+trigger:
+  - platform: time_pattern
+    minutes: "/30"
+
+condition:
+  - condition: state
+    entity_id: !input boiler_alarm_sensor
+    state: "off"
+  - condition: not
+    conditions:
+      - condition: state
+        entity_id: !input boiler_climate
+        state: "off"
+
+action:
+  - variables:
+      outdoor_entity: !input outdoor_temp_sensor
+      climate_entity: !input boiler_climate
+      t_warm: !input outdoor_warm
+      b_warm: !input boiler_temp_warm
+      t_cold: !input outdoor_cold
+      b_cold: !input boiler_temp_cold
+      delta: !input min_temp_delta
+      t_out: "{{ states(outdoor_entity) | float(none) }}"
+      cur_target: "{{ state_attr(climate_entity, 'temperature') | float(none) }}"
+  - condition: template
+    value_template: "{{ t_out is not none and cur_target is not none and (t_warm | float) > (t_cold | float) }}"
+  - variables:
+      raw_target: >-
+        {{ (b_warm | float) + ((t_warm | float) - (t_out | float))
+           * ((b_cold | float) - (b_warm | float)) / ((t_warm | float) - (t_cold | float)) }}
+      min_b: "{{ [b_warm | float, b_cold | float] | min }}"
+      max_b: "{{ [b_warm | float, b_cold | float] | max }}"
+      new_target: "{{ ([([raw_target | float, min_b | float] | max), max_b | float] | min) | round(0) | int }}"
+  - condition: template
+    value_template: "{{ (new_target - (cur_target | float)) | abs >= (delta | float) }}"
+  - service: climate.set_temperature
+    target:
+      entity_id: !input boiler_climate
+    data:
+      temperature: "{{ new_target }}"
