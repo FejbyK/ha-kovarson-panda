@@ -1,3 +1,10 @@
+## 1.12.4
+
+- Upraveny barvy stavových LED kontrolek na virtuálním panelu ve webovém rozhraní Ingress (`web_ui.py`) podle skutečného hardwaru: podavač, ventilátor a všechna 4 čerpadla svítí modře, červeně svítí pouze pokojový termostat a alarm.
+- Překresleny ikony čelního panelu podle detailní fotografie (`web_ui.py`): šnekový podavač, lopatkový ventilátor, průtokové čerpadlo, radiátor, podlahové topení, kohoutek TUV s kapkou, cirkulační smyčka, teploměr, alarm v kroužku, tmavě ohraničené červené proužky LED, plná ozubená kola a výrazná šipka `BACK`, doplněny 3 malé ikony ručního ovládání u tlačítek Zap/Vyp, Režim a `BACK` a český popisek `Řídící jednotka / Control Unit`.
+- Zvýšena spolehlivost RS485 ovládání na FTDI převodnících: automatické zapnutí nízké latence USB-serial (`latency_timer` `16 ms → 1 ms` přes sysfs nebo `set_low_latency_mode(True)`), zdvojené odesílání uvolňovacího paketu `btn_idle` (`2×`) u všech stavových automatů i přímých tlačítek/maker proti přeskakování položek a dvojstiskům, plus 1 automatický opakovaný průchod menu a jemné zpomalení (`FIND_MIN_WAIT_S = 0.4`, `EDIT_STEP_MIN_WAIT_S = 0.2`) v `ParameterWriteController`.
+- Přidána nativní Lovelace karta `kovarson-panda-card.js` se stejným fotorealistickým čelním panelem jako Ingress Web UI (automatické vyhledání entit napříč všemi 10 jazyky, nulové závislosti, funguje i v mobilní aplikaci a vzdáleně), endpoint `GET /api/card.js` s odkazem **`CARD`** v rohu Web UI, atribut `edit_mode` v `lcd_displej_attributes` a návod v `DOCS.md`.
+
 ## 1.12.3
 
 - Opraveno nechtěné proklikávání celého menu po návratu na hlavní obrazovku: doplněk nyní maže starý `stable_snapshot` při uvolnění navigačních tlačítek (včetně `PARAM_WRITE`, `TIME_SYNC` a návratu domů), odkládá automatická pozadí makra o 60 s po ruční aktivitě uživatele a v `ParameterWriteController` volí kratší směr vyhledávání v menu (`MENU_SEARCH_UP_PARAMS` dle reálného pořadí v `v2.22c`).

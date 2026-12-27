@@ -60,7 +60,7 @@ from state_machine import ParameterWriteController, PresetModeController, TimeSy
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.12.3"
+ADDON_VERSION = "1.12.4"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -205,11 +205,69 @@ def validate_tuv_sensor_name(name: str) -> str:
     return cleaned
 
 
+def configure_serial_low_latency(
+    serial_port: str,
+    ser=None,
+    sysfs_paths: tuple[str, ...] | None = None,
+) -> str | None:
+    """Nastaví nízkou latenci USB-serial převodníku (FTDI latency_timer 16 ms -> 1 ms)."""
+    real_port = os.path.realpath(serial_port)
+    dev_name = os.path.basename(real_port)
+    candidates = (
+        sysfs_paths
+        if sysfs_paths is not None
+        else (
+            f"/sys/bus/usb-serial/devices/{dev_name}/latency_timer",
+            f"/sys/class/tty/{dev_name}/device/latency_timer",
+        )
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    cur = f.read().strip()
+                if cur == "1":
+                    return f"sysfs:{dev_name}=1ms"
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("1\n")
+                return f"sysfs:{dev_name} ({cur}ms->1ms)"
+            except OSError:
+                continue
+
+    if ser is not None:
+        try:
+            ser.set_low_latency_mode(True)
+            return f"ioctl:{dev_name}=low_latency"
+        except (AttributeError, OSError, ValueError, NotImplementedError, serial.SerialException):
+            pass
+
+    if sysfs_paths is None and os.path.exists(real_port):
+        tmp_ser = None
+        try:
+            tmp_ser = serial.Serial(real_port, timeout=0.2)
+            tmp_ser.set_low_latency_mode(True)
+            return f"ioctl:{dev_name}=low_latency"
+        except (AttributeError, OSError, ValueError, NotImplementedError, serial.SerialException):
+            return None
+        finally:
+            if tmp_ser is not None:
+                try:
+                    tmp_ser.close()
+                except OSError:
+                    pass
+    return None
+
+
 def open_serial_connection(cfg: dict):
     """Otevře buď síťový převodník (serial_url), nebo lokální sériový port (serial_port)."""
     if cfg.get("serial_url"):
         return serial.serial_for_url(cfg["serial_url"], baudrate=cfg["baud_rate"], timeout=0.2)
-    return serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=0.2)
+    ser = serial.Serial(cfg["serial_port"], cfg["baud_rate"], timeout=0.2)
+    try:
+        ser.set_low_latency_mode(True)
+    except (AttributeError, OSError, ValueError, NotImplementedError):
+        pass
+    return ser
 
 
 def load_config(options_path: str = OPTIONS_PATH) -> dict:
@@ -989,6 +1047,11 @@ def main() -> int:
                 ser = open_serial_connection(cfg)
             except (serial.SerialException, OSError) as exc:
                 print(f"[RS485] Varování: nelze předem otevřít {cfg['serial_port']} ({exc}).")
+        ll_info = configure_serial_low_latency(cfg["serial_port"], ser=ser)
+        if ll_info:
+            print(f"[RS485] Aktivován nízký USB latency_timer ({ll_info}).")
+        else:
+            print("[RS485] Nízký USB latency_timer není podporován nebo nebyl dostupný (používám výchozí nastavení).")
 
     try:
         drop_privileges("appuser", extra_gids=extra_gids)
@@ -1126,6 +1189,7 @@ def main() -> int:
     nav_state = "IDLE"
     wait_until = 0.0
     press_count = 0
+    release_count = 0
     return_retries = 0
     active_btn = None
     seen_temps: dict = {}
@@ -1872,34 +1936,43 @@ def main() -> int:
                                     press_count += 1
                                     if press_count >= 2:
                                         post_tx_logs.append(f"[RS485] Stisknuto: {active_btn[0]}")
+                                        release_count = 0
                                         nav_state = "RELEASE_SINGLE"
                                 elif nav_state == "RELEASE_SINGLE":
                                     write_rs485(btn_idle, False)
-                                    wait_until = time.monotonic() + SINGLE_RELEASE_COOLDOWN_SECONDS
-                                    single_done_msg = f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno"
-                                    nav_state = "SINGLE_COOLDOWN"
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        wait_until = time.monotonic() + SINGLE_RELEASE_COOLDOWN_SECONDS
+                                        single_done_msg = f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno"
+                                        nav_state = "SINGLE_COOLDOWN"
                                 elif nav_state == "SEND_HOME_START":
                                     write_rs485(active_buttons["zpet"][1], True)
                                     press_count += 1
                                     if press_count >= 2:
                                         post_tx_logs.append("[RS485] Makro: DOMŮ (reset obrazovky)")
+                                        release_count = 0
                                         nav_state = "RELEASE_HOME_START"
                                 elif nav_state == "RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
-                                    prev_snapshot = None
-                                    stable_snapshot = None
-                                    wait_until = time.monotonic() + 0.4
-                                    nav_state = "WAIT_HOME"
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        prev_snapshot = None
+                                        stable_snapshot = None
+                                        wait_until = time.monotonic() + 0.4
+                                        nav_state = "WAIT_HOME"
                                 elif nav_state == "SEND_UP":
                                     write_rs485(active_buttons["sipka_nahoru"][1], True)
                                     press_count += 1
                                     if press_count >= 2:
                                         post_tx_logs.append("[RS485] Makro: NAHORU")
+                                        release_count = 0
                                         nav_state = "RELEASE_UP"
                                 elif nav_state == "RELEASE_UP":
                                     write_rs485(btn_idle, False)
-                                    nav_state = "WAIT_DATA"
-                                    wait_until = time.monotonic() + 1.5
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        nav_state = "WAIT_DATA"
+                                        wait_until = time.monotonic() + 1.5
                                 elif nav_state == "SEND_HOME_END":
                                     if seen_temps or not is_main_screen:
                                         write_rs485(active_buttons["zpet"][1], True)
@@ -1908,6 +1981,7 @@ def main() -> int:
                                             if return_retries == 0 and seen_temps:
                                                 summary = ", ".join(f"{k}={v}" for k, v in seen_temps.items())
                                                 post_tx_logs.append(f"[RS485] Makro: DOMŮ (načteno {len(seen_temps)}/4: {summary})")
+                                            release_count = 0
                                             nav_state = "RELEASE_HOME_END"
                                     else:
                                         post_tx_logs.append("[RS485] Makro: obrazovka se nepřepnula, ruším návrat.")
@@ -1916,33 +1990,41 @@ def main() -> int:
                                         post_tx_op = ("idle", "Obrazovka se nepřepnula")
                                 elif nav_state == "RELEASE_HOME_END":
                                     write_rs485(btn_idle, False)
-                                    prev_snapshot = None
-                                    stable_snapshot = None
-                                    wait_until = time.monotonic() + 0.35
-                                    nav_state = "VERIFY_HOME"
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        prev_snapshot = None
+                                        stable_snapshot = None
+                                        wait_until = time.monotonic() + 0.35
+                                        nav_state = "VERIFY_HOME"
                                 elif nav_state == "PARAMS_SEND_HOME_START":
                                     write_rs485(active_buttons["zpet"][1], True)
                                     press_count += 1
                                     if press_count >= 2:
+                                        release_count = 0
                                         nav_state = "PARAMS_RELEASE_HOME_START"
                                 elif nav_state == "PARAMS_RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
-                                    prev_snapshot = None
-                                    stable_snapshot = None
-                                    wait_until = time.monotonic() + 0.4
-                                    nav_state = "PARAMS_WAIT_HOME"
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        prev_snapshot = None
+                                        stable_snapshot = None
+                                        wait_until = time.monotonic() + 0.4
+                                        nav_state = "PARAMS_WAIT_HOME"
                                 elif nav_state == "PARAMS_SEND_DOWN":
                                     write_rs485(active_buttons["sipka_dolu"][1], True)
                                     press_count += 1
                                     if press_count >= 2:
+                                        release_count = 0
                                         nav_state = "PARAMS_RELEASE_DOWN"
                                 elif nav_state == "PARAMS_RELEASE_DOWN":
                                     write_rs485(btn_idle, False)
-                                    prev_snapshot = None
-                                    stable_snapshot = None
-                                    params_step_sent_at = time.monotonic()
-                                    wait_until = params_step_sent_at + 1.1
-                                    nav_state = "PARAMS_WAIT_PAGE"
+                                    release_count += 1
+                                    if release_count >= 2:
+                                        prev_snapshot = None
+                                        stable_snapshot = None
+                                        params_step_sent_at = time.monotonic()
+                                        wait_until = params_step_sent_at + 1.1
+                                        nav_state = "PARAMS_WAIT_PAGE"
                                 elif nav_state == "PRESET_MODE":
                                     tx_action = preset_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
@@ -2124,7 +2206,11 @@ def main() -> int:
                                         last_web_snapshot = stable_snapshot
                                     last_web_edit_mode = is_alt_mode
                                 if not suppress_lcd_preview:
-                                    lcd_state, lcd_attrs = format_lcd_preview(stable_snapshot, is_main_screen)
+                                    lcd_state, lcd_attrs = format_lcd_preview(
+                                        stable_snapshot,
+                                        is_main_screen,
+                                        edit_mode=is_alt_mode,
+                                    )
                                     send("lcd_displej", lcd_state)
                                     send("lcd_displej_attributes", json.dumps(lcd_attrs, ensure_ascii=False))
                                 dhw_prio = detect_dhw_priority(stable_snapshot, is_main_screen)

@@ -12,6 +12,7 @@ class PresetModeController:
     MAX_UNIQUE_MODES = 6
     MAX_HOME_RETRIES = 3
     MAX_STALL_RETRIES = 2
+    RELEASE_COUNT = 2
     RELEASE_COOLDOWN_S = 0.4
     HOME_WAIT_S = 0.6
     MODE_WAIT_S = 2.0
@@ -20,6 +21,7 @@ class PresetModeController:
         self.state = "IDLE"
         self.target_code: str | None = None
         self.press_count = 0
+        self.release_count = 0
         self.steps = 0
         self.home_retries = 0
         self.stall_retries = 0
@@ -37,6 +39,7 @@ class PresetModeController:
         self.state = "IDLE"
         self.target_code = None
         self.press_count = 0
+        self.release_count = 0
         self.steps = 0
         self.home_retries = 0
         self.stall_retries = 0
@@ -135,23 +138,29 @@ class PresetModeController:
         if self.state == "SEND_HOME":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "RELEASE_HOME"
             return ("zpet", True)
         if self.state == "RELEASE_HOME":
-            self.release_until = now + self.RELEASE_COOLDOWN_S
-            self.wait_until = now + self.HOME_WAIT_S
-            self.state = "WAIT_HOME"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.release_until = now + self.RELEASE_COOLDOWN_S
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "WAIT_HOME"
             return ("idle", False)
         if self.state == "SEND_MODE":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "RELEASE_MODE"
             return ("zmena_rezimu", True)
         if self.state == "RELEASE_MODE":
-            self.steps += 1
-            self.release_until = now + self.RELEASE_COOLDOWN_S
-            self.wait_until = now + self.MODE_WAIT_S
-            self.state = "WAIT_CHANGE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.steps += 1
+                self.release_until = now + self.RELEASE_COOLDOWN_S
+                self.wait_until = now + self.MODE_WAIT_S
+                self.state = "WAIT_CHANGE"
             return ("idle", False)
         return None
 
@@ -162,14 +171,18 @@ class ParameterWriteController:
     MAX_HOME_RETRIES = 3
     MAX_RETURN_RETRIES = 4
     MAX_FIND_STEPS = 30
+    MAX_FIND_PASSES = 2
     MAX_EDIT_STEPS = 220
     MAX_UNCHANGED_STEPS = 2
     MAX_REVERSALS = 1
+    RELEASE_COUNT = 2
 
     HOME_WAIT_S = 0.6
     FIND_WAIT_S = 1.1
+    FIND_MIN_WAIT_S = 0.4
     EDIT_ENTER_WAIT_S = 0.5
     EDIT_STEP_WAIT_S = 1.2
+    EDIT_STEP_MIN_WAIT_S = 0.2
     EDIT_SAVE_WAIT_S = 0.5
 
     def __init__(self) -> None:
@@ -185,11 +198,14 @@ class ParameterWriteController:
         self.page_title_norm = ""
         self._find_btn = "sipka_dolu"
         self.press_count = 0
+        self.release_count = 0
         self.home_retries = 0
         self.find_steps = 0
+        self.find_passes = 0
         self.find_same_count = 0
         self._last_find_snap: tuple[str, str, str, str] | None = None
         self._step_sent_at = 0.0
+        self._edit_step_sent_at = 0.0
         self.edit_steps = 0
         self.unchanged_steps = 0
         self.reversals = 0
@@ -217,11 +233,14 @@ class ParameterWriteController:
         self.page_title_norm = ""
         self._find_btn = "sipka_dolu"
         self.press_count = 0
+        self.release_count = 0
         self.home_retries = 0
         self.find_steps = 0
+        self.find_passes = 0
         self.find_same_count = 0
         self._last_find_snap = None
         self._step_sent_at = 0.0
+        self._edit_step_sent_at = 0.0
         self.edit_steps = 0
         self.unchanged_steps = 0
         self.reversals = 0
@@ -374,7 +393,7 @@ class ParameterWriteController:
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_find_snap
-                and now >= self._step_sent_at + 0.35
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -406,11 +425,22 @@ class ParameterWriteController:
             else:
                 self.find_same_count += 1
 
-            if (
-                (self.find_steps > 1 and is_main_screen)
-                or self.find_same_count >= 2
-                or self.find_steps >= self.MAX_FIND_STEPS
-            ):
+            if self.find_steps > 1 and is_main_screen:
+                if self.find_passes + 1 < self.MAX_FIND_PASSES:
+                    self.find_passes += 1
+                    self.find_steps = 0
+                    self.find_same_count = 0
+                    self._last_find_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "FIND_SEND_DOWN"
+                    return None
+                self.last_message = (
+                    f"parametr {self.param_key} nebyl v menu nalezen ({self.find_passes + 1} průchody)."
+                )
+                self.reset()
+                return "aborted"
+
+            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
                 self.last_message = (
                     f"parametr {self.param_key} nebyl v menu nalezen ({self.find_steps} stránek)."
                 )
@@ -438,7 +468,11 @@ class ParameterWriteController:
                 self._enter_return_home("aborted")
                 return None
 
-            if self._confirmed_live_val is not None and self._confirmed_live_val != self._prev_step_val:
+            if (
+                self._confirmed_live_val is not None
+                and self._confirmed_live_val != self._prev_step_val
+                and now >= self._edit_step_sent_at + self.EDIT_STEP_MIN_WAIT_S
+            ):
                 new_val = self._confirmed_live_val
                 self.current_val = new_val
                 self._set_final(new_val)
@@ -530,63 +564,82 @@ class ParameterWriteController:
         if self.state == "HOME_START_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "HOME_START_RELEASE"
             return ("zpet", True)
         if self.state == "HOME_START_RELEASE":
-            self.wait_until = now + self.HOME_WAIT_S
-            self.state = "HOME_START_WAIT"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "HOME_START_WAIT"
             return ("idle", False)
 
         if self.state == "FIND_SEND_DOWN":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "FIND_RELEASE_DOWN"
             return (self._find_btn, True)
         if self.state == "FIND_RELEASE_DOWN":
-            self._step_sent_at = now
-            self.wait_until = now + self.FIND_WAIT_S
-            self.state = "FIND_WAIT_PAGE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "FIND_WAIT_PAGE"
             return ("idle", False)
 
         if self.state == "EDIT_SEND_ENTER":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "EDIT_RELEASE_ENTER"
             return ("enter", True)
         if self.state == "EDIT_RELEASE_ENTER":
-            self.wait_until = now + self.EDIT_ENTER_WAIT_S
-            self.state = "EDIT_WAIT_ENTER"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.EDIT_ENTER_WAIT_S
+                self.state = "EDIT_WAIT_ENTER"
             return ("idle", False)
 
         if self.state == "EDIT_SEND_STEP":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "EDIT_RELEASE_STEP"
             return (self._step_dir, True)
         if self.state == "EDIT_RELEASE_STEP":
-            self.edit_steps += 1
-            self.wait_until = now + self.EDIT_STEP_WAIT_S
-            self.state = "EDIT_WAIT_VALUE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.edit_steps += 1
+                self._edit_step_sent_at = now
+                self.wait_until = now + self.EDIT_STEP_WAIT_S
+                self.state = "EDIT_WAIT_VALUE"
             return ("idle", False)
 
         if self.state == "EDIT_SEND_SAVE":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "EDIT_RELEASE_SAVE"
             return ("enter", True)
         if self.state == "EDIT_RELEASE_SAVE":
-            self.wait_until = now + self.EDIT_SAVE_WAIT_S
-            self.state = "EDIT_WAIT_SAVE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.EDIT_SAVE_WAIT_S
+                self.state = "EDIT_WAIT_SAVE"
             return ("idle", False)
 
         if self.state == "RETURN_SEND_HOME":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "RETURN_RELEASE_HOME"
             return ("zpet", True)
         if self.state == "RETURN_RELEASE_HOME":
-            self.wait_until = now + self.HOME_WAIT_S
-            self.state = "RETURN_WAIT_HOME"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "RETURN_WAIT_HOME"
             return ("idle", False)
 
         return None
@@ -601,6 +654,7 @@ class TimeSyncController:
     MAX_FIND_STEPS = 30
     MAX_FIELD_STEPS = 35
     MAX_UNCHANGED_STEPS = 2
+    RELEASE_COUNT = 2
 
     HOME_WAIT_S = 0.6
     FIND_WAIT_S = 1.1
@@ -617,6 +671,7 @@ class TimeSyncController:
         self.current_val: int | None = None
         self.edited_any = False
         self.press_count = 0
+        self.release_count = 0
         self.home_retries = 0
         self.find_steps = 0
         self.find_same_count = 0
@@ -654,6 +709,7 @@ class TimeSyncController:
         self.current_val = None
         self.edited_any = False
         self.press_count = 0
+        self.release_count = 0
         self.home_retries = 0
         self.find_steps = 0
         self.find_same_count = 0
@@ -1014,85 +1070,109 @@ class TimeSyncController:
         if self.state == "HOME_START_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "HOME_START_RELEASE"
             return ("zpet", True)
         if self.state == "HOME_START_RELEASE":
-            self.wait_until = now + self.HOME_WAIT_S
-            self.state = "HOME_START_WAIT"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "HOME_START_WAIT"
             return ("idle", False)
 
         if self.state == "FIND_SEND_DOWN":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "FIND_RELEASE_DOWN"
             return ("sipka_dolu", True)
         if self.state == "FIND_RELEASE_DOWN":
-            self._step_sent_at = now
-            self.wait_until = now + self.FIND_WAIT_S
-            self.state = "FIND_WAIT_PAGE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "FIND_WAIT_PAGE"
             return ("idle", False)
 
         if self.state == "SUBMENU_ENTER_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "SUBMENU_ENTER_RELEASE"
             return ("enter", True)
         if self.state == "SUBMENU_ENTER_RELEASE":
-            self._step_sent_at = now
-            self.wait_until = now + self.SUBMENU_WAIT_S
-            self.state = "SUBMENU_ENTER_WAIT"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.SUBMENU_WAIT_S
+                self.state = "SUBMENU_ENTER_WAIT"
             return ("idle", False)
 
         if self.state == "FIELD_EDIT_ENTER_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "FIELD_EDIT_ENTER_RELEASE"
             return ("enter", True)
         if self.state == "FIELD_EDIT_ENTER_RELEASE":
-            self.wait_until = now + self.EDIT_ENTER_WAIT_S
-            self.state = "FIELD_EDIT_ENTER_WAIT"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.EDIT_ENTER_WAIT_S
+                self.state = "FIELD_EDIT_ENTER_WAIT"
             return ("idle", False)
 
         if self.state == "FIELD_EDIT_STEP_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "FIELD_EDIT_STEP_RELEASE"
             return (self._step_dir, True)
         if self.state == "FIELD_EDIT_STEP_RELEASE":
-            self.field_steps += 1
-            self.wait_until = now + self.EDIT_STEP_WAIT_S
-            self.state = "FIELD_EDIT_WAIT_VALUE"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.field_steps += 1
+                self.wait_until = now + self.EDIT_STEP_WAIT_S
+                self.state = "FIELD_EDIT_WAIT_VALUE"
             return ("idle", False)
 
         if self.state == "FIELD_EDIT_SAVE_SEND":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "FIELD_EDIT_SAVE_RELEASE"
             return ("enter", True)
         if self.state == "FIELD_EDIT_SAVE_RELEASE":
-            self.wait_until = now + self.EDIT_SAVE_WAIT_S
-            self.state = "FIELD_EDIT_SAVE_WAIT"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.EDIT_SAVE_WAIT_S
+                self.state = "FIELD_EDIT_SAVE_WAIT"
             return ("idle", False)
 
         if self.state == "NEXT_FIELD_SEND_UP":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "NEXT_FIELD_RELEASE_UP"
             return ("sipka_nahoru", True)
         if self.state == "NEXT_FIELD_RELEASE_UP":
-            self._step_sent_at = now
-            self.wait_until = now + self.SUBMENU_WAIT_S
-            self.state = "NEXT_FIELD_WAIT_UP"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.SUBMENU_WAIT_S
+                self.state = "NEXT_FIELD_WAIT_UP"
             return ("idle", False)
 
         if self.state == "RETURN_SEND_HOME":
             self.press_count += 1
             if self.press_count >= 2:
+                self.release_count = 0
                 self.state = "RETURN_RELEASE_HOME"
             return ("zpet", True)
         if self.state == "RETURN_RELEASE_HOME":
-            self.wait_until = now + self.HOME_WAIT_S
-            self.state = "RETURN_WAIT_HOME"
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "RETURN_WAIT_HOME"
             return ("idle", False)
 
         return None

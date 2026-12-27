@@ -497,7 +497,11 @@ def detect_dhw_priority(snapshot: tuple[str, str, str, str], is_main_screen: boo
     return bool(_DHW_PRIORITY_RE.search(norm))
 
 
-def format_lcd_preview(snapshot: tuple[str, str, str, str], is_main_screen: bool) -> tuple[str, dict]:
+def format_lcd_preview(
+    snapshot: tuple[str, str, str, str],
+    is_main_screen: bool,
+    edit_mode: bool = False,
+) -> tuple[str, dict]:
     """Vytvoří stav (max 255 znaků) a JSON atributy pro entitu živého náhledu LCD displeje."""
     non_empty = [line for line in snapshot if line]
     state = (" | ".join(non_empty) if non_empty else "—")[:255]
@@ -508,6 +512,7 @@ def format_lcd_preview(snapshot: tuple[str, str, str, str], is_main_screen: bool
         "line_4": snapshot[3],
         "screen": "\n".join(snapshot),
         "is_main_screen": bool(is_main_screen),
+        "edit_mode": bool(edit_mode),
     }
     return state, attrs
 

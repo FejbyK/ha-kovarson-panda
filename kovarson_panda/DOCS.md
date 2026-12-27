@@ -69,6 +69,28 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
 
 ## Virtuální panel kotle v Home Assistantu (karta)
 
+### Doporučeno: vlastní fotorealistická Lovelace karta (`kovarson-panda-card.js`)
+
+Karta vykresluje stejný živý čelní panel jako Ingress Web UI (4řádkový LCD displej s podsvícením podle režimu/alarmu,
+7segmentový LED teploměr `°C`, 6 modrých a 2 červené kontrolky a 6 klikacích tlačítek), funguje i v mobilní aplikaci
+a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
+
+1. Stáhněte soubor `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**,
+   nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do `/config/www/kovarson-panda-card.js`.
+2. V Home Assistantu přejděte do **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL
+   `/local/kovarson-panda-card.js` a typ **JavaScript modul**.
+3. Na libovolném dashboardu přidejte kartu **Kovarson Panda** (nebo v YAML):
+
+```yaml
+type: custom:kovarson-panda-card
+```
+
+Pro ovládání přes 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. Volitelně lze zadat
+`entity_prefix`, `disable_buttons: true` nebo konkrétní `lcd_entity`, `temperature_entity`, `status_entity`,
+`alarm_entity`, `climate_entity` a `buttons`.
+
+### Alternativa: vestavěná Markdown karta bez vlastního JS
+
 Níže uvedená karta používá pouze vestavěné Lovelace karty (`vertical-stack`, `markdown`, `horizontal-stack`, `button`) – není potřeba žádný doplněk z HACS. Pro fungování 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. *(Názvy entit si případně upravte podle jazyka svého HA.)*
 
 ```yaml

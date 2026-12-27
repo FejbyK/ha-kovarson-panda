@@ -124,6 +124,9 @@ class TestWebUI(unittest.TestCase):
             self.assertIn("./api/diagnostics", html)
             self.assertIn('id="panda-unit"', html)
             self.assertIn('id="seg-display"', html)
+            self.assertIn("led-on-blue", html)
+            self.assertIn("led-off-blue", html)
+            self.assertIn("Řídící jednotka", html)
 
             code, headers, body = self._request(server, "/api/state")
             self.assertEqual(code, 200)
@@ -136,6 +139,15 @@ class TestWebUI(unittest.TestCase):
             self.assertIn("attachment", headers.get("Content-Disposition", ""))
             diag = json.loads(body.decode("utf-8"))
             self.assertNotIn("mqtt_pass", diag["config"])
+
+            code, headers, body = self._request(server, "/api/card.js")
+            self.assertEqual(code, 200)
+            self.assertIn("application/javascript", headers.get("Content-Type", ""))
+            self.assertIn("kovarson-panda-card.js", headers.get("Content-Disposition", ""))
+            card_js = body.decode("utf-8")
+            self.assertIn("kovarson-panda-card", card_js)
+            self.assertIn("led-on-blue", card_js)
+            self.assertIn("Řídící jednotka", card_js)
 
             # Safe macro allowed
             code, _, body = self._request(

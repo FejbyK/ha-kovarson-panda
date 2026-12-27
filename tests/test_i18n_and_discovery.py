@@ -422,6 +422,36 @@ class TestI18nAndDiscovery(unittest.TestCase):
         finally:
             os.unlink(ok_path)
 
+    def test_configure_serial_low_latency(self):
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write("16\n")
+            fake_sysfs = tf.name
+        try:
+            res = panda_mqtt.configure_serial_low_latency("/dev/ttyUSB0", sysfs_paths=(fake_sysfs,))
+            self.assertEqual(res, "sysfs:ttyUSB0 (16ms->1ms)")
+            with open(fake_sysfs, "r", encoding="utf-8") as f:
+                self.assertEqual(f.read().strip(), "1")
+
+            res_already = panda_mqtt.configure_serial_low_latency("/dev/ttyUSB0", sysfs_paths=(fake_sysfs,))
+            self.assertEqual(res_already, "sysfs:ttyUSB0=1ms")
+        finally:
+            os.unlink(fake_sysfs)
+
+        mock_ser = MagicMock()
+        res_ioctl = panda_mqtt.configure_serial_low_latency(
+            "/dev/nonexistent_panda_tty",
+            ser=mock_ser,
+            sysfs_paths=("/nonexistent/latency_timer",),
+        )
+        self.assertEqual(res_ioctl, "ioctl:nonexistent_panda_tty=low_latency")
+        mock_ser.set_low_latency_mode.assert_called_once_with(True)
+
+        res_none = panda_mqtt.configure_serial_low_latency(
+            "/dev/nonexistent_panda_tty",
+            sysfs_paths=("/nonexistent/latency_timer",),
+        )
+        self.assertIsNone(res_none)
+
 
 if __name__ == "__main__":
     unittest.main()

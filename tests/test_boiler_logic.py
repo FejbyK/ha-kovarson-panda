@@ -134,8 +134,11 @@ class TestBoilerLogic(unittest.TestCase):
                 "line_4": "Dozor",
                 "screen": "21:55 NOR\nTzad=60°C\n\nDozor",
                 "is_main_screen": True,
+                "edit_mode": False,
             },
         )
+        _, edit_attrs = format_lcd_preview(snap, False, edit_mode=True)
+        self.assertTrue(edit_attrs["edit_mode"])
         blank_state, _ = format_lcd_preview(("", "", "", ""), False)
         self.assertEqual(blank_state, "—")
 
@@ -165,26 +168,23 @@ class TestBoilerLogic(unittest.TestCase):
         t = 10.0
 
         # Step 1: NOR -> EKO
-        tx.append(ctrl.next_tx_action(t))
-        tx.append(ctrl.next_tx_action(t + 0.1))
-        tx.append(ctrl.next_tx_action(t + 0.2))
-        self.assertIsNone(ctrl.tick(t + 0.7, True, "EKO"))
+        for dt in (0.0, 0.1, 0.2, 0.3):
+            tx.append(ctrl.next_tx_action(t + dt))
+        self.assertIsNone(ctrl.tick(t + 0.8, True, "EKO"))
 
         # Step 2: EKO -> D/N
-        tx.append(ctrl.next_tx_action(t + 0.8))
-        tx.append(ctrl.next_tx_action(t + 0.9))
-        tx.append(ctrl.next_tx_action(t + 1.0))
-        self.assertIsNone(ctrl.tick(t + 1.5, True, "D/N"))
+        for dt in (0.9, 1.0, 1.1, 1.2):
+            tx.append(ctrl.next_tx_action(t + dt))
+        self.assertIsNone(ctrl.tick(t + 1.7, True, "D/N"))
 
         # Step 3: D/N -> KAL
-        tx.append(ctrl.next_tx_action(t + 1.6))
-        tx.append(ctrl.next_tx_action(t + 1.7))
-        tx.append(ctrl.next_tx_action(t + 1.8))
-        self.assertEqual(ctrl.tick(t + 1.9, True, "KAL"), "done")
+        for dt in (1.8, 1.9, 2.0, 2.1):
+            tx.append(ctrl.next_tx_action(t + dt))
+        self.assertEqual(ctrl.tick(t + 2.2, True, "KAL"), "done")
         self.assertFalse(ctrl.active)
         self.assertEqual(
             tx,
-            [("zmena_rezimu", True), ("zmena_rezimu", True), ("idle", False)] * 3,
+            [("zmena_rezimu", True), ("zmena_rezimu", True), ("idle", False), ("idle", False)] * 3,
         )
 
     def test_preset_mode_controller_starts_from_menu(self):
@@ -193,11 +193,13 @@ class TestBoilerLogic(unittest.TestCase):
         self.assertEqual(ctrl.next_tx_action(1.0), ("zpet", True))
         self.assertEqual(ctrl.next_tx_action(1.1), ("zpet", True))
         self.assertEqual(ctrl.next_tx_action(1.2), ("idle", False))
-        self.assertIsNone(ctrl.tick(1.7, True, "NOR"))
-        self.assertEqual(ctrl.next_tx_action(1.8), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(1.3), ("idle", False))
+        self.assertIsNone(ctrl.tick(1.8, True, "NOR"))
         self.assertEqual(ctrl.next_tx_action(1.9), ("zmena_rezimu", True))
-        self.assertEqual(ctrl.next_tx_action(2.0), ("idle", False))
-        self.assertEqual(ctrl.tick(2.1, True, "EKO"), "done")
+        self.assertEqual(ctrl.next_tx_action(2.0), ("zmena_rezimu", True))
+        self.assertEqual(ctrl.next_tx_action(2.1), ("idle", False))
+        self.assertEqual(ctrl.next_tx_action(2.2), ("idle", False))
+        self.assertEqual(ctrl.tick(2.3, True, "EKO"), "done")
         self.assertFalse(ctrl.active)
 
     def test_preset_mode_controller_detects_unreachable_mode_loop(self):
@@ -207,12 +209,14 @@ class TestBoilerLogic(unittest.TestCase):
             ctrl.next_tx_action(0.0)
             ctrl.next_tx_action(0.1)
             ctrl.next_tx_action(0.2)
-            self.assertIsNone(ctrl.tick(0.7, True, next_code))
+            ctrl.next_tx_action(0.3)
+            self.assertIsNone(ctrl.tick(0.8, True, next_code))
 
         ctrl.next_tx_action(1.0)
         ctrl.next_tx_action(1.1)
         ctrl.next_tx_action(1.2)
-        self.assertEqual(ctrl.tick(1.7, True, "NOR"), "aborted")
+        ctrl.next_tx_action(1.3)
+        self.assertEqual(ctrl.tick(1.8, True, "NOR"), "aborted")
         self.assertFalse(ctrl.active)
         self.assertIn("TERM", ctrl.last_message)
 
@@ -224,6 +228,7 @@ class TestBoilerLogic(unittest.TestCase):
             ctrl.next_tx_action(t)
             ctrl.next_tx_action(t + 0.1)
             ctrl.next_tx_action(t + 0.2)
+            ctrl.next_tx_action(t + 0.3)
             outcome = ctrl.tick(t + 3.0, True, "NOR")
             if attempt < ctrl.MAX_STALL_RETRIES:
                 self.assertIsNone(outcome)
@@ -236,22 +241,24 @@ class TestBoilerLogic(unittest.TestCase):
         ctrl = PresetModeController()
         self.assertTrue(ctrl.start("NOR", is_main_screen=True, current_code="D/N"))
 
-        # Release cooldown holds intermediate mode in WAIT_CHANGE until >= 0.4 s after btn_idle
+        # Release cooldown holds intermediate mode in WAIT_CHANGE until >= 0.4 s after 2nd btn_idle
         ctrl.next_tx_action(0.0)
         ctrl.next_tx_action(0.1)
-        ctrl.next_tx_action(0.2)  # release_until = 0.6
-        self.assertIsNone(ctrl.tick(0.5, True, "KAL"))
-        self.assertIsNone(ctrl.next_tx_action(0.55))
-        self.assertIsNone(ctrl.tick(0.7, True, "KAL"))
-        self.assertEqual(ctrl.next_tx_action(0.75), ("zmena_rezimu", True))
+        ctrl.next_tx_action(0.2)
+        ctrl.next_tx_action(0.3)  # release_until = 0.7
+        self.assertIsNone(ctrl.tick(0.6, True, "KAL"))
+        self.assertIsNone(ctrl.next_tx_action(0.65))
+        self.assertIsNone(ctrl.tick(0.8, True, "KAL"))
+        self.assertEqual(ctrl.next_tx_action(0.85), ("zmena_rezimu", True))
 
         # Target code finishes immediately even before cooldown expires
         ctrl2 = PresetModeController()
         self.assertTrue(ctrl2.start("KAL", is_main_screen=True, current_code="D/N"))
         ctrl2.next_tx_action(0.0)
         ctrl2.next_tx_action(0.1)
-        ctrl2.next_tx_action(0.2)  # release_until = 0.6
-        self.assertEqual(ctrl2.tick(0.3, True, "KAL"), "done")
+        ctrl2.next_tx_action(0.2)
+        ctrl2.next_tx_action(0.3)  # release_until = 0.7
+        self.assertEqual(ctrl2.tick(0.4, True, "KAL"), "done")
 
         # 3-step transition (D/N -> KAL -> TERM -> NOR) with 2 stall retries per step (> 6 presses)
         ctrl3 = PresetModeController()
@@ -263,12 +270,14 @@ class TestBoilerLogic(unittest.TestCase):
                 ctrl3.next_tx_action(t)
                 ctrl3.next_tx_action(t + 0.1)
                 ctrl3.next_tx_action(t + 0.2)
+                ctrl3.next_tx_action(t + 0.3)
                 self.assertIsNone(ctrl3.tick(t + 2.5, True, prev_mode))
                 t += 3.0
             ctrl3.next_tx_action(t)
             ctrl3.next_tx_action(t + 0.1)
             ctrl3.next_tx_action(t + 0.2)
-            outcome = ctrl3.tick(t + 0.7, True, next_mode)
+            ctrl3.next_tx_action(t + 0.3)
+            outcome = ctrl3.tick(t + 0.8, True, next_mode)
             if next_mode == "NOR":
                 self.assertEqual(outcome, "done")
             else:

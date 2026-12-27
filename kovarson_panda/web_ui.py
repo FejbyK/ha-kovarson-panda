@@ -4,6 +4,7 @@ from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 import threading
 from typing import Callable
 
@@ -375,6 +376,17 @@ svg#panda-unit {
       <stop offset="72%" stop-color="#e61f12"/>
       <stop offset="100%" stop-color="#9e0e08"/>
     </radialGradient>
+    <radialGradient id="led-off-blue" cx="35%" cy="32%" r="70%">
+      <stop offset="0%" stop-color="#5a6875"/>
+      <stop offset="60%" stop-color="#333f4c"/>
+      <stop offset="100%" stop-color="#1b232b"/>
+    </radialGradient>
+    <radialGradient id="led-on-blue" cx="38%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#f0fbff"/>
+      <stop offset="32%" stop-color="#4dc3ff"/>
+      <stop offset="72%" stop-color="#0b78ff"/>
+      <stop offset="100%" stop-color="#063fa8"/>
+    </radialGradient>
     <filter id="led-glow" x="-120%" y="-120%" width="340%" height="340%">
       <feGaussianBlur stdDeviation="3.4" result="blur"/>
       <feMerge>
@@ -458,85 +470,130 @@ svg#panda-unit {
     <!-- Status Indicator Stripes & Icons -->
     <!-- Row 1: Feeder (podavac) -->
     <g transform="translate(390, 128)">
-      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
-      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
-      <path d="M-8 0 L8 0 M-6 -4 L6 -4 M-6 4 L6 4 M-4 -4 L-1 4 M1 -4 L4 4" stroke="#2c2f33" stroke-width="1.3" fill="none"/>
-      <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <g stroke="#2c2f33" stroke-linecap="round" fill="none">
+        <line x1="-10" y1="-4.2" x2="10" y2="-4.2" stroke-width="1.35"/>
+        <line x1="-10" y1="4.2" x2="10" y2="4.2" stroke-width="1.35"/>
+        <line x1="-10" y1="0" x2="10" y2="0" stroke-width="0.9"/>
+        <path d="M-8.5 3.6 L-5.2 -3.6 M-4.6 3.6 L-1.3 -3.6 M-0.7 3.6 L2.6 -3.6 M3.2 3.6 L6.5 -3.6 M7.1 3.6 L9.6 -2.0" stroke-width="1.55"/>
+      </g>
+      <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 2: Fan (ventilator) -->
     <g transform="translate(390, 178)">
-      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
-      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <g fill="#2c2f33">
-        <circle cx="0" cy="0" r="2.2"/>
-        <path d="M0 -2 C2 -9 8 -8 6 -2 C4 0 2 -1 0 -2 Z"/>
-        <path d="M2 0 C9 2 8 8 2 6 C0 4 1 2 2 0 Z"/>
-        <path d="M0 2 C-2 9 -8 8 -6 2 C-4 0 -2 1 0 2 Z"/>
-        <path d="M-2 0 C-9 -2 -8 -8 -2 -6 C0 -4 -1 -2 -2 0 Z"/>
+        <path d="M-0.8 -1.8 C-1.8 -6.6 1.8 -11.0 6.2 -9.4 C8.8 -8.4 8.6 -4.6 5.2 -2.6 C3.4 -1.5 1.2 -1.2 -0.8 -1.8 Z"/>
+        <path d="M1.8 -0.8 C6.6 -1.8 11.0 1.8 9.4 6.2 C8.4 8.8 4.6 8.6 2.6 5.2 C1.5 3.4 1.2 1.2 1.8 -0.8 Z"/>
+        <path d="M0.8 1.8 C1.8 6.6 -1.8 11.0 -6.2 9.4 C-8.8 8.4 -8.6 4.6 -5.2 2.6 C-3.4 1.5 -1.2 1.2 0.8 1.8 Z"/>
+        <path d="M-1.8 0.8 C-6.6 1.8 -11.0 -1.8 -9.4 -6.2 C-8.4 -8.8 -4.6 -8.6 -2.6 -5.2 C-1.5 -3.4 -1.2 -1.2 -1.8 0.8 Z"/>
+        <circle cx="0" cy="0" r="2.4"/>
       </g>
-      <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+      <circle cx="0" cy="0" r="0.9" fill="#f1efe8"/>
+      <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 3: Pumps bar (CH / Floor / DHW / Circ) -->
     <g transform="translate(390, 229)">
-      <rect x="18" y="-8" width="168" height="16" rx="4" fill="#df4226"/>
-      <!-- Main pump icon -->
-      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
-      <path d="M-6 0 A6 6 0 1 1 6 0 A6 6 0 1 1 -6 0 M0 -6 L5 0 L0 6 Z" fill="none" stroke="#2c2f33" stroke-width="1.4"/>
+      <rect x="12" y="-8" width="174" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <!-- Main inline pump icon -->
+      <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <g stroke="#2c2f33" fill="none" stroke-linecap="round">
+        <path d="M-11.5 -3.2 H-6.5 M-11.5 3.2 H-6.5 M-10.8 -4.8 V4.8" stroke-width="1.2"/>
+        <path d="M6.5 -3.2 H11.5 M6.5 3.2 H11.5 M10.8 -4.8 V4.8" stroke-width="1.2"/>
+        <circle cx="0" cy="0" r="6.8" fill="#f1efe8" stroke-width="1.35"/>
+      </g>
+      <g fill="#2c2f33">
+        <path d="M-0.4 -1.1 C-0.9 -3.9 1.0 -5.6 3.2 -4.7 C4.4 -4.2 4.2 -2.2 2.4 -1.2 Z"/>
+        <path d="M1.1 -0.4 C3.9 -0.9 5.6 1.0 4.7 3.2 C4.2 4.4 2.2 4.2 1.2 2.4 Z"/>
+        <path d="M0.4 1.1 C0.9 3.9 -1.0 5.6 -3.2 4.7 C-4.4 4.2 -4.2 2.2 -2.4 1.2 Z"/>
+        <path d="M-1.1 0.4 C-3.9 0.9 -5.6 -1.0 -4.7 -3.2 C-4.2 -4.4 -2.2 -4.2 -1.2 -2.4 Z"/>
+        <circle cx="0" cy="0" r="1.4"/>
+      </g>
 
       <!-- 1. CH Radiator Pump (cerpadlo) -->
       <g transform="translate(52, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
-        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
-        <path d="M-6 -5 L-6 5 M-3 -5 L-3 5 M0 -5 L0 5 M3 -5 L3 5 M6 -5 L6 5 M-7 -3 L7 -3 M-7 3 L7 3" stroke="#2c2f33" stroke-width="1.2"/>
-        <circle id="led-cerpadlo" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-9.5 -4.2 H7.2 M-7.2 4.2 H9.5" stroke="#2c2f33" stroke-width="1.25" stroke-linecap="round"/>
+        <g fill="#f1efe8" stroke="#2c2f33" stroke-width="1">
+          <rect x="-7.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
+          <rect x="-4.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
+          <rect x="-1.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
+          <rect x="2.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
+          <rect x="5.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
+        </g>
+        <circle id="led-cerpadlo" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
       </g>
       <!-- 2. Underfloor Pump (cerpadlo_podlahovky) -->
       <g transform="translate(94, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
-        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
-        <path d="M-7 5 L-7 -3 C-7 -6 -3 -6 -3 -3 L-3 3 C-3 6 1 6 1 3 L1 -3 C1 -6 5 -6 5 -3 L5 5" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
-        <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <path d="M-9.5 -2.5 L9.5 -2.5" stroke="#2c2f33" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M-7.2 7.2 C-8.2 4.8 -5.4 3.4 -6.4 -0.2 M-3.6 7.2 C-4.6 4.8 -1.8 3.4 -2.8 -0.2 M0.0 7.2 C-1.0 4.8 1.8 3.4 0.8 -0.2 M3.6 7.2 C2.6 4.8 5.4 3.4 4.4 -0.2 M7.2 7.2 C6.2 4.8 9.0 3.4 8.0 -0.2"
+              fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round"/>
+        <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
       </g>
       <!-- 3. DHW Faucet Pump (cerpadlo_tuv) -->
       <g transform="translate(136, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
-        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
-        <path d="M-6 -1 L2 -1 C4 -1 5 0 5 2 L5 4 M-1 -1 L-1 -5 M-4 -5 L2 -5 M5 7 C4 8 6 9 5 9" fill="none" stroke="#2c2f33" stroke-width="1.35" stroke-linecap="round"/>
-        <circle id="led-cerpadlo_tuv" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <g fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9.5 -2.6 H-2.8 C-5.4 -2.6 -7.0 -1.0 -7.0 1.4 V2.2 H-4.0 V1.2 C-4.0 0.6 -3.5 0.4 -2.6 0.4 H9.5"/>
+          <line x1="1.5" y1="-2.6" x2="1.5" y2="-6.5" stroke-width="1.4"/>
+          <line x1="-2.2" y1="-6.5" x2="5.2" y2="-6.5" stroke-width="1.6"/>
+        </g>
+        <path d="M-5.5 3.0 C-3.6 5.6 -3.8 8.3 -5.5 8.3 C-7.2 8.3 -7.4 5.6 -5.5 3.0 Z" fill="#2c2f33"/>
+        <circle id="led-cerpadlo_tuv" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
       </g>
       <!-- 4. Secondary Circulation Pump (cerpadlo_cirkulace) -->
       <g transform="translate(178, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226"/>
-        <circle cx="0" cy="0" r="13" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
-        <path d="M-5 -2 A5.5 5.5 0 1 1 -1 5.5 M5 2 A5.5 5.5 0 1 1 1 -5.5" fill="none" stroke="#2c2f33" stroke-width="1.35"/>
-        <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-grad)" stroke="#221716" stroke-width="0.9"/>
+        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
+        <g transform="rotate(0)">
+          <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
+          <polygon points="5.9,4.1 2.7,3.6 6.2,1.2" fill="#2c2f33"/>
+        </g>
+        <g transform="rotate(120)">
+          <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
+          <polygon points="5.9,4.1 2.7,3.6 6.2,1.2" fill="#2c2f33"/>
+        </g>
+        <g transform="rotate(240)">
+          <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
+          <polygon points="5.9,4.1 2.7,3.6 6.2,1.2" fill="#2c2f33"/>
+        </g>
+        <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
       </g>
     </g>
 
     <!-- Row 4: Room Thermostat (pokojovy_termostat) -->
     <g transform="translate(390, 280)">
-      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
-      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
-      <path d="M0 -7 C-1.8 -7 -2.5 -5.8 -2.5 -4 L-2.5 2 A4 4 0 1 0 2.5 2 L2.5 -4 C2.5 -5.8 1.8 -7 0 -7 Z" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
-      <circle cx="0" cy="4.2" r="2" fill="#2c2f33"/>
+      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <path d="M-2.2 2.5 V-6.3 A2.2 2.2 0 0 1 2.2 -6.3 V2.5 A3.7 3.7 0 1 1 -2.2 2.5 Z" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.25"/>
+      <path d="M2.2 -6.2 H4.2 M2.2 -3.7 H4.2 M2.2 -1.2 H4.2" stroke="#2c2f33" stroke-width="1.05" stroke-linecap="round"/>
+      <rect x="-0.9" y="-2.5" width="1.8" height="7.0" fill="#2c2f33"/>
+      <circle cx="0" cy="5.2" r="2.2" fill="#2c2f33"/>
       <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 5: Alarm (alarm / alarm_dioda) -->
     <g transform="translate(390, 328)">
-      <rect x="18" y="-8" width="52" height="16" rx="4" fill="#df4226"/>
-      <circle cx="0" cy="0" r="14" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
-      <rect x="-1.4" y="-7.5" width="2.8" height="9" rx="1.2" fill="#2c2f33"/>
-      <circle cx="0" cy="5.5" r="1.7" fill="#2c2f33"/>
+      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
+      <circle cx="0" cy="0" r="9.8" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
+      <path d="M-1.5 -6.2 L1.5 -6.2 L1.0 1.4 L-1.0 1.4 Z" fill="#2c2f33"/>
+      <circle cx="0" cy="4.6" r="1.6" fill="#2c2f33"/>
       <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- PANDA wordmark bottom center-right -->
     <text x="415" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="22" font-weight="800" fill="#2a2d31" letter-spacing="0.8">PANDA</text>
-    <text x="498" y="352" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Microprocessor temperature</text>
-    <text x="498" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">controller</text>
+    <text x="498" y="352" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Řídící jednotka</text>
+    <text x="498" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Control Unit</text>
 
     <!-- Recessed 3-digit 7-segment LED temperature window -->
     <g transform="translate(480, 126)">
@@ -558,13 +615,18 @@ svg#panda-unit {
       </div>
     </foreignObject>
 
-    <!-- Tiny pointing hand icon near BACK button -->
-    <g transform="translate(592, 166)" fill="none" stroke="#2c2f33" stroke-width="1.2" opacity="0.72">
-      <circle cx="8" cy="8" r="7.5"/>
-      <path d="M5 10 L5 6 C5 5 6.5 5 6.5 6 L6.5 8 L10 8 C11 8 11 11 10 12 L7 12 Z"/>
+    <!-- 6 Interactive Physical Membrane Buttons + Manual-Control Function Badges -->
+    <!-- Manual badge: Feeder (next to Power button) -->
+    <g transform="translate(186, 333)" pointer-events="none">
+      <circle cx="0" cy="0" r="11.5" fill="rgba(225,60,34,0.35)" stroke="#5b120a" stroke-width="1.2"/>
+      <g stroke="#5b120a" stroke-linecap="round" fill="none">
+        <line x1="-7" y1="-2.8" x2="7" y2="-2.8" stroke-width="1.0"/>
+        <line x1="-7" y1="2.8" x2="7" y2="2.8" stroke-width="1.0"/>
+        <line x1="-7" y1="0" x2="7" y2="0" stroke-width="0.7"/>
+        <path d="M-5.8 2.4 L-3.4 -2.4 M-2.8 2.4 L-0.4 -2.4 M0.2 2.4 L2.6 -2.4 M3.2 2.4 L5.6 -2.4" stroke-width="1.15"/>
+      </g>
     </g>
 
-    <!-- 6 Interactive Physical Membrane Buttons -->
     <!-- 1. Power button (zap_vyp) -->
     <g class="hw-btn" data-btn="zap_vyp" filter="url(#btn-shadow)">
       <title>Zap / Vyp</title>
@@ -574,20 +636,50 @@ svg#panda-unit {
       <line x1="212" y1="303.5" x2="212" y2="315" stroke="#202225" stroke-width="2.7" stroke-linecap="round"/>
     </g>
 
+    <!-- Manual badge: CH Pump / Radiator (next to Mode/Gears button) -->
+    <g transform="translate(267, 355)" pointer-events="none">
+      <circle cx="0" cy="0" r="11.5" fill="rgba(225,60,34,0.35)" stroke="#5b120a" stroke-width="1.2"/>
+      <path d="M-6.8 -3.0 H5.2 M-5.2 3.0 H6.8" stroke="#5b120a" stroke-width="0.95" stroke-linecap="round"/>
+      <g fill="none" stroke="#5b120a" stroke-width="0.95">
+        <rect x="-5.0" y="-4.1" width="1.5" height="8.2" rx="0.6"/>
+        <rect x="-2.4" y="-4.1" width="1.5" height="8.2" rx="0.6"/>
+        <rect x="0.2" y="-4.1" width="1.5" height="8.2" rx="0.6"/>
+        <rect x="2.8" y="-4.1" width="1.5" height="8.2" rx="0.6"/>
+      </g>
+    </g>
+
     <!-- 2. Mode / Gears button (zmena_rezimu) -->
     <g class="hw-btn" data-btn="zmena_rezimu" filter="url(#btn-shadow)">
       <title>Změna režimu</title>
       <circle cx="294" cy="340" r="24" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
       <circle cx="294" cy="340" r="20.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
-      <!-- Gear 1 -->
-      <g transform="translate(287.5, 336)" stroke="#202225" fill="none">
-        <circle cx="0" cy="0" r="5" stroke-width="2.1"/>
-        <path d="M0 -8.5 V-6.2 M0 6.2 V8.5 M-8.5 0 H-6.2 M6.2 0 H8.5 M-6 -6 L-4.3 -4.3 M4.3 4.3 L6 6 M6 -6 L4.3 -4.3 M-4.3 4.3 L-6 6" stroke-width="2.1" stroke-linecap="round"/>
+      <!-- Larger solid gear (lower-left) -->
+      <g transform="translate(287, 345)">
+        <g stroke="#202225" stroke-width="3.0" stroke-linecap="butt">
+          <line x1="0" y1="-9.8" x2="0" y2="9.8"/>
+          <line x1="-9.8" y1="0" x2="9.8" y2="0"/>
+          <line x1="-6.9" y1="-6.9" x2="6.9" y2="6.9"/>
+          <line x1="-6.9" y1="6.9" x2="6.9" y2="-6.9"/>
+          <line x1="-3.75" y1="-9.05" x2="3.75" y2="9.05"/>
+          <line x1="-9.05" y1="-3.75" x2="9.05" y2="3.75"/>
+          <line x1="-9.05" y1="3.75" x2="9.05" y2="-3.75"/>
+          <line x1="-3.75" y1="9.05" x2="3.75" y2="-9.05"/>
+        </g>
+        <circle cx="0" cy="0" r="7.4" fill="#202225"/>
+        <circle cx="0" cy="0" r="3.4" fill="#e7e4dc"/>
       </g>
-      <!-- Gear 2 -->
-      <g transform="translate(300.5, 344.5)" stroke="#202225" fill="none">
-        <circle cx="0" cy="0" r="4.2" stroke-width="1.9"/>
-        <path d="M0 -7.2 V-5.2 M0 5.2 V7.2 M-7.2 0 H-5.2 M5.2 0 H7.2 M-5 -5 L-3.6 -3.6 M3.6 3.6 L5 5 M5 -5 L3.6 -3.6 M-3.6 3.6 L-5 5" stroke-width="1.8" stroke-linecap="round"/>
+      <!-- Smaller solid gear (upper-right) -->
+      <g transform="translate(301, 334)">
+        <g stroke="#202225" stroke-width="2.5" stroke-linecap="butt">
+          <line x1="0" y1="-7.8" x2="0" y2="7.8"/>
+          <line x1="-7.8" y1="0" x2="7.8" y2="0"/>
+          <line x1="-5.5" y1="-5.5" x2="5.5" y2="5.5"/>
+          <line x1="-5.5" y1="5.5" x2="5.5" y2="-5.5"/>
+          <line x1="-3.0" y1="-7.2" x2="3.0" y2="7.2"/>
+          <line x1="-7.2" y1="-3.0" x2="7.2" y2="3.0"/>
+        </g>
+        <circle cx="0" cy="0" r="5.8" fill="#202225"/>
+        <circle cx="0" cy="0" r="2.6" fill="#e7e4dc"/>
       </g>
     </g>
 
@@ -599,13 +691,27 @@ svg#panda-unit {
       <path d="M642 126 L657 151 L627 151 Z" fill="#e13c22" stroke="#9e1e10" stroke-width="1"/>
     </g>
 
+    <!-- Manual badge: Fan (next to BACK button) -->
+    <g transform="translate(613, 179)" pointer-events="none">
+      <circle cx="0" cy="0" r="11.5" fill="#e7e4dc" stroke="#2c2f33" stroke-width="1.2"/>
+      <g fill="#2c2f33">
+        <path d="M-0.6 -1.4 C-1.4 -5.1 1.4 -8.4 4.8 -7.2 C6.8 -6.4 6.6 -3.5 4.0 -2.0 C2.6 -1.2 0.9 -0.9 -0.6 -1.4 Z"/>
+        <path d="M1.4 -0.6 C5.1 -1.4 8.4 1.4 7.2 4.8 C6.4 6.8 3.5 6.6 2.0 4.0 C1.2 2.6 0.9 0.9 1.4 -0.6 Z"/>
+        <path d="M0.6 1.4 C1.4 5.1 -1.4 8.4 -4.8 7.2 C-6.8 6.4 -6.6 3.5 -4.0 2.0 C-2.6 1.2 -0.9 0.9 0.6 1.4 Z"/>
+        <path d="M-1.4 0.6 C-5.1 1.4 -8.4 -1.4 -7.2 -4.8 C-6.4 -6.8 -3.5 -6.6 -2.0 -4.0 C-1.2 -2.6 -0.9 -0.9 -1.4 0.6 Z"/>
+        <circle cx="0" cy="0" r="1.8"/>
+      </g>
+      <circle cx="0" cy="0" r="0.7" fill="#e7e4dc"/>
+    </g>
+
     <!-- 4. BACK button (zpet) -->
     <g class="hw-btn" data-btn="zpet" filter="url(#btn-shadow)">
       <title>Zpět (Domů)</title>
       <circle cx="642" cy="202" r="26" fill="url(#btn-face)" stroke="#2f3235" stroke-width="2"/>
       <circle cx="642" cy="202" r="22.5" fill="none" stroke="#7d8084" stroke-width="0.9"/>
       <text x="642" y="198" text-anchor="middle" font-family="'Segoe UI', Arial, sans-serif" font-size="11.5" font-weight="800" fill="#202225">BACK</text>
-      <path d="M655 208 L630 208 M630 208 L636 203.5 M630 208 L636 212.5" stroke="#202225" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+      <line x1="655" y1="208" x2="636" y2="208" stroke="#202225" stroke-width="3.6" stroke-linecap="butt"/>
+      <polygon points="628,208 638,202.5 638,213.5" fill="#202225"/>
     </g>
 
     <!-- 5. OK button (enter) -->
@@ -630,6 +736,7 @@ svg#panda-unit {
 </svg>
 </div>
 <div id="toast" class="toast"></div>
+<a class="diag-peek" style="right:48px" href="./api/card.js" download="kovarson-panda-card.js">CARD</a>
 <a class="diag-peek" href="./api/diagnostics" download="kovarson-panda-diagnostics.json">JSON</a>
 
 <script>
@@ -717,6 +824,7 @@ svg#panda-unit {
     "pokojovy_termostat",
     "alarm"
   ];
+  const RED_LEDS = new Set(["pokojovy_termostat", "alarm"]);
 
   let toastTimer = null;
   function showToast(msg) {
@@ -754,7 +862,13 @@ svg#panda-unit {
       const el = document.getElementById(`led-${key}`);
       if (!el) continue;
       const isOn = online && (key === "alarm" ? isAlarm : vals[key] === "ON");
-      el.setAttribute("fill", isOn ? "url(#led-on-red)" : "url(#led-off-grad)");
+      const isRed = RED_LEDS.has(key);
+      el.setAttribute(
+        "fill",
+        isOn
+          ? (isRed ? "url(#led-on-red)" : "url(#led-on-blue)")
+          : (isRed ? "url(#led-off-grad)" : "url(#led-off-blue)")
+      );
       el.setAttribute("class", isOn ? "led-dome on" : "led-dome");
     }
 
@@ -890,6 +1004,24 @@ class WebUIServer:
                             "Content-Disposition": 'attachment; filename="kovarson-panda-diagnostics.json"'
                         },
                     )
+                elif path == "/api/card.js":
+                    card_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kovarson-panda-card.js")
+                    try:
+                        with open(card_path, "rb") as f:
+                            body = f.read()
+                    except OSError:
+                        self._send_json(404, {"ok": False, "message": "Card file not found"})
+                        return
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header(
+                        "Content-Disposition",
+                        'attachment; filename="kovarson-panda-card.js"',
+                    )
+                    self._send_common_headers(no_store=False)
+                    self.end_headers()
+                    self.wfile.write(body)
                 elif path == "/api/events":
                     self._handle_sse()
                 else:
