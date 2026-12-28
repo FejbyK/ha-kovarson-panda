@@ -214,8 +214,10 @@ class TestI18nAndDiscovery(unittest.TestCase):
 
         clim_off = json.loads(fake_off.published["homeassistant/climate/kovarson_panda/kotel/config"])
         self.assertNotIn("temperature_command_topic", clim_off)
-        for key in panda_mqtt.WRITABLE_PARAMETERS:
+        for key, spec in panda_mqtt.WRITABLE_PARAMETERS.items():
             self.assertEqual(fake_off.published[f"homeassistant/number/kovarson_panda/{key}/config"], "")
+            if panda_mqtt.is_temp_off_select_param(spec):
+                self.assertEqual(fake_off.published[f"homeassistant/select/kovarson_panda/{key}/config"], "")
 
         fake_on = FakeMqttClient()
         cfg_on = {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_parameter_write": True}
@@ -223,11 +225,18 @@ class TestI18nAndDiscovery(unittest.TestCase):
 
         clim_on = json.loads(fake_on.published["homeassistant/climate/kovarson_panda/kotel/config"])
         self.assertEqual(clim_on["temperature_command_topic"], "kovarson_panda/cmd/target_temperature")
-        for key in panda_mqtt.WRITABLE_PARAMETERS:
-            num_cfg = json.loads(fake_on.published[f"homeassistant/number/kovarson_panda/{key}/config"])
-            self.assertEqual(num_cfg["command_topic"], f"kovarson_panda/cmd/set_{key}")
-            if key == "teplota_vypnuti_cerpadla_tuv":
-                self.assertEqual(num_cfg["state_topic"], "kovarson_panda/teplota_vypnuti_cerpadla_tuv_num")
+        for key, spec in panda_mqtt.WRITABLE_PARAMETERS.items():
+            if panda_mqtt.is_temp_off_select_param(spec):
+                self.assertEqual(fake_on.published[f"homeassistant/number/kovarson_panda/{key}/config"], "")
+                sel_cfg = json.loads(fake_on.published[f"homeassistant/select/kovarson_panda/{key}/config"])
+                self.assertEqual(sel_cfg["state_topic"], f"kovarson_panda/{key}_select")
+                self.assertEqual(sel_cfg["command_topic"], f"kovarson_panda/cmd/set_{key}")
+                self.assertEqual(sel_cfg["options"][0], "VYP")
+                self.assertEqual(sel_cfg["options"][1], f"{spec.min_val} °C")
+                self.assertEqual(sel_cfg["options"][-1], f"{spec.max_val} °C")
+            else:
+                num_cfg = json.loads(fake_on.published[f"homeassistant/number/kovarson_panda/{key}/config"])
+                self.assertEqual(num_cfg["command_topic"], f"kovarson_panda/cmd/set_{key}")
 
     def test_command_handler_parameter_writes_and_security(self):
         q_off = queue.Queue(maxsize=8)
@@ -366,11 +375,15 @@ class TestI18nAndDiscovery(unittest.TestCase):
         self.assertEqual(wh_cfg["name"], "Bojler TUV")
         self.assertEqual(wh_cfg["temperature_command_topic"], "kovarson_panda/cmd/water_heater_temperature")
         self.assertEqual(wh_cfg["mode_command_topic"], "kovarson_panda/cmd/water_heater_mode")
-        # Duration/multiplier allow_off params expose min=0; pump temps keep min_val
+        # Duration/multiplier allow_off params expose min=0; pump temps expose select with VYP + °C
         feed_num = json.loads(fake_on.published["homeassistant/number/kovarson_panda/doba_podavani/config"])
         self.assertEqual(feed_num["min"], 0)
-        tuv_num = json.loads(fake_on.published["homeassistant/number/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"])
-        self.assertEqual(tuv_num["min"], 30)
+        self.assertEqual(fake_on.published["homeassistant/number/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"], "")
+        tuv_sel = json.loads(fake_on.published["homeassistant/select/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"])
+        self.assertEqual(tuv_sel["options"][0], "VYP")
+        self.assertEqual(tuv_sel["options"][1], "30 °C")
+        self.assertEqual(tuv_sel["options"][-1], "80 °C")
+        self.assertEqual(wh_cfg["temperature_state_topic"], "kovarson_panda/teplota_vypnuti_cerpadla_tuv_num")
 
         # Commands
         rejected = []
@@ -478,8 +491,13 @@ class TestI18nAndDiscovery(unittest.TestCase):
         self.assertEqual(prio_bs["entity_category"], "diagnostic")
 
         for key, spec in panda_mqtt.SERVICE_WRITABLE_PARAMETERS.items():
-            domain = "switch" if spec.is_bool else "number"
-            self.assertEqual(fake_off.published[f"homeassistant/{domain}/kovarson_panda/{key}/config"], "")
+            if spec.is_bool:
+                self.assertEqual(fake_off.published[f"homeassistant/switch/kovarson_panda/{key}/config"], "")
+            elif panda_mqtt.is_temp_off_select_param(spec):
+                self.assertEqual(fake_off.published[f"homeassistant/number/kovarson_panda/{key}/config"], "")
+                self.assertEqual(fake_off.published[f"homeassistant/select/kovarson_panda/{key}/config"], "")
+            else:
+                self.assertEqual(fake_off.published[f"homeassistant/number/kovarson_panda/{key}/config"], "")
 
         fake_on = FakeMqttClient()
         panda_mqtt.publish_discovery(
@@ -497,12 +515,24 @@ class TestI18nAndDiscovery(unittest.TestCase):
         self.assertEqual(fake_on.published["homeassistant/number/kovarson_panda/doba_podavani/config"], "")
         self.assertEqual(len(panda_mqtt.SERVICE_WRITABLE_PARAMETERS), 15)
         for key, spec in panda_mqtt.SERVICE_WRITABLE_PARAMETERS.items():
-            domain = "switch" if spec.is_bool else "number"
+            if spec.is_bool:
+                domain = "switch"
+            elif panda_mqtt.is_temp_off_select_param(spec):
+                domain = "select"
+                self.assertEqual(fake_on.published[f"homeassistant/number/kovarson_panda/{key}/config"], "")
+            else:
+                domain = "number"
             ent = json.loads(fake_on.published[f"homeassistant/{domain}/kovarson_panda/{key}/config"])
             self.assertEqual(ent["command_topic"], f"kovarson_panda/cmd/set_{key}")
             self.assertEqual(ent["entity_category"], "config")
+            if domain == "select":
+                self.assertEqual(ent["options"][0], "VYP")
+                self.assertEqual(ent["options"][1], "20 °C")
+                self.assertEqual(ent["options"][-1], "80 °C")
         for ro_key in ("servis_jazyk", "teplota_podavace_alarm", "maximalni_teplota"):
             self.assertNotIn(f"homeassistant/number/kovarson_panda/{ro_key}/config", fake_on.published)
+            self.assertNotIn(f"homeassistant/select/kovarson_panda/{ro_key}/config", fake_on.published)
+            self.assertNotIn(f"homeassistant/switch/kovarson_panda/{ro_key}/config", fake_on.published)
 
     def test_service_menu_commands_security_and_config(self):
         # allow_service_write=False blocks writes even if allow_parameter_write=True
@@ -583,6 +613,48 @@ class TestI18nAndDiscovery(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(cmd_q.get_nowait(), ("synchronizovat_cas", None))
         self.assertTrue(cmd_q.empty())
+
+    def test_temp_select_commands_all_formats_and_languages(self):
+        rejected = []
+        q = queue.Queue(maxsize=16)
+        dispatch = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_parameter_write": False, "allow_service_write": True},
+            q,
+            lang="cs",
+            on_rejected_param=lambda k: rejected.append(k),
+        )
+        valid_cases = [
+            ("35 °C", 35),
+            ("35°C", 35),
+            ("35", 35),
+            ("VYP", 0),
+            ("OFF", 0),
+            ("ВЫКЛ", 0),
+            ("ВИМК", 0),
+            ("ARRÊT", 0),
+            ("0", 0),
+        ]
+        for raw, expected in valid_cases:
+            with self.subTest(raw=raw):
+                self.assertEqual(dispatch("set_teplota_zapnuti_cerpadla_podlahovky", raw)[0], 200)
+                self.assertEqual(q.get_nowait(), ("set_param", ("teplota_zapnuti_cerpadla_podlahovky", expected)))
+        self.assertTrue(q.empty())
+
+        for invalid in ("15 °C", "15", "abc °C"):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(dispatch("set_teplota_zapnuti_cerpadla_podlahovky", invalid)[0], 400)
+        self.assertEqual(rejected, ["teplota_zapnuti_cerpadla_podlahovky"] * 3)
+
+        for lang_code, off_tok in (("ru", "ВЫКЛ"), ("fr", "ARRÊT")):
+            fake = FakeMqttClient()
+            panda_mqtt.publish_discovery(
+                fake,
+                {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_parameter_write": False, "allow_service_write": True},
+                lang_code,
+                "kovarson_panda/availability",
+            )
+            sel = json.loads(fake.published["homeassistant/select/kovarson_panda/teplota_zapnuti_cerpadla_podlahovky/config"])
+            self.assertEqual(sel["options"][0], off_tok)
 
 
 if __name__ == "__main__":

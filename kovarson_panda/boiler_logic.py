@@ -9,7 +9,7 @@ CORRECTION_MIN, CORRECTION_MAX = -30, 30
 DURATION_MIN, DURATION_MAX = 0, 36000
 MULTIPLIER_MIN, MULTIPLIER_MAX = 0, 100
 
-_OFF_VALUES = frozenset({"VYP", "OFF", "WYL", "WYŁ", "AUS", "KI"})
+_OFF_VALUES = frozenset({"VYP", "OFF", "WYL", "WYŁ", "AUS", "KI", "ВЫКЛ", "ВИМК", "ARRÊT", "ARRET"})
 _BOOL_ON_VALUES = frozenset({"ANO", "YES", "TAK", "JA", "ZAP", "ON", "TRUE", "1"})
 _BOOL_OFF_VALUES = frozenset({"NE", "NO", "NIE", "NEIN", "VYP", "OFF", "FALSE", "0"})
 _DHW_PRIORITY_RE = re.compile(
@@ -122,6 +122,11 @@ def get_writable_param_spec(param_key: str) -> ParameterSpec | None:
     if spec is not None:
         return spec
     return SERVICE_WRITABLE_PARAMETERS.get(param_key)
+
+
+def is_temp_off_select_param(spec: ParameterSpec | None) -> bool:
+    """Return True for temperature parameters with OFF ('VYP') state exposed as HA select."""
+    return bool(spec is not None and spec.allow_off and spec.unit == "°C" and not spec.is_bool)
 
 
 def _in_range(value: float | int, low: float | int, high: float | int) -> bool:

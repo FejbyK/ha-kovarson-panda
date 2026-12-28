@@ -1,6 +1,6 @@
 name: "Kovarson Panda"
 description: "RS485 to MQTT bridge for the Kovarson Panda"
-version: "1.13.2"
+version: "1.13.3"
 slug: "kovarson_panda"
 url: "https://github.com/FejbyK/ha-kovarson-panda"
 init: false

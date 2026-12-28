@@ -1,3 +1,8 @@
+## 1.13.3
+
+- **Výběr `VYP` i teploty (`select`) u všech 7 teplotních parametrů čerpadel**: parametry s podporou `VYP` v jednotkách `°C` (2 v hlavním menu: `teplota_zapnuti_cerpadla_ut`, `teplota_vypnuti_cerpadla_tuv`; 5 v servisním menu: zapínací/vypínací teploty čerpadel TUV, podlahovky a cirkulace) jsou nyní v Home Assistantu vystaveny jako konfigurační entity typu **`select`** s volbami `[VYP, min °C, …, max °C]` (lokalizovaný štítek `VYP` ve všech 10 jazycích). Staré `number` discovery topicy se automaticky mažou při startu, `water_heater` nadále používá `teplota_vypnuti_cerpadla_tuv_num`, a příkaz `cmd/set_<param>` přijímá jak `"35 °C"`, `"35°C"`, `"35"`, tak `"0"` i všechny lokalizované `VYP` tokeny.
+- Aktualizována matice pokrytí funkcí v `FEATURES.md` a `FEATURES.en.md` (i `DOCS.md`) na skutečný stav verze `1.13.3` včetně kompletní tabulky všech 18 položek servisního menu, nativní Lovelace karty, diagnostiky USB-RS485 a synchronizace času na `:00`.
+
 ## 1.13.2
 
 - **Oprava předstihu synchronizace času (`TimeSyncController`) pro vícehodinovou odchylku**: výpočet `lead_s` nově odděluje kruhový počet kroků pro hodiny a minuty místo `min(30, abs(odchylka))` (např. při odchylce `-61 min` dříve počítal `38 s`, přeskočil nejbližší `:00` a po překročení limitu uložil čas o `21 s` dříve s odchylkou `+1 min`), a zvýšen bezpečnostní timeout čekání na `:00` (`COMMIT_WAIT_TIMEOUT_S`) z `12 s` na `20 s`.

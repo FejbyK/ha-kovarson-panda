@@ -29,17 +29,19 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   zapínání/vypínání kotle přes entitu `climate` funguje i při `allow_raw_buttons: false`. Volbu zapínejte pouze tehdy,
   pokud vzdálenou emulaci klávesnice skutečně potřebujete.
 - **Zápis parametrů kotle z HA (`allow_parameter_write`)**: Ve výchozím nastavení (`false`) je zakázán. Po zapnutí
-  zpřístupní nastavení cílové teploty `Tzad` v entitě `climate` (`35–90 °C`) a 13 konfiguračních `number` entit pro
-  parametry hlavního menu (vč. zápisu stavu `VYP` / `0` u 5 podporovaných položek). Každý krok zápisu je ověřován přímo
-  z LCD displeje (včetně bezpečnostní pojistky proti opuštění stránky parametru, návratu UI při odmítnutí a úplného
-  zablokování zápisu při aktivním alarmu kotle).
+  zpřístupní nastavení cílové teploty `Tzad` v entitě `climate` (`35–90 °C`), **`11` konfiguračních `number` entit**
+  (vč. zápisu `0 = VYP` u 3 časových/násobkových položek) a **`2` konfigurační `select` entity** s volbou `VYP / °C`
+  (`teplota_zapnuti_cerpadla_ut`, `teplota_vypnuti_cerpadla_tuv`). Každý krok zápisu je ověřován přímo z LCD displeje
+  (včetně bezpečnostní pojistky proti opuštění stránky parametru, návratu UI při odmítnutí a úplného zablokování zápisu
+  při aktivním alarmu kotle).
 - **Servisní menu (`nacist_servisni_parametry` a `allow_service_write`)**: Všech 18 položek podmenu *Servisní nastavení*
   je vystaveno jako diagnostické entity (`17` senzorů + `1` binární senzor `priorita_tuv_nastaveni`) a načítá se
   výhradně ručním tlačítkem **Načíst servisní parametry** (`nacist_servisni_parametry`, neběží samo po startu ani v
   intervalu; pokud jiný firmware vyžaduje PIN, makro to bezpečně pozná a vrátí se domů). Volitelný zápis přes
-  samostatnou volbu **`allow_service_write`** (výchozí `false`) zpřístupní **14 `number` entit** a **1 `switch` entitu**
-  (`priorita_tuv_nastaveni`) s LCD ověřením každého kroku a blokací při alarmu. Bezpečnostní limity
-  (**`Teplota podavače – alarm`**, **`Maximální teplota`**) a **`Jazyk`** zůstávají vždy **pouze pro čtení**.
+  samostatnou volbu **`allow_service_write`** (výchozí `false`) zpřístupní **`9` `number` entit** (5 z nich s `0 = VYP`),
+  **`5` `select` entit** s volbou `VYP / 20–80 °C` a **`1` `switch` entitu** (`priorita_tuv_nastaveni`) s LCD ověřením
+  každého kroku a blokací při alarmu. Bezpečnostní limity (**`Teplota podavače – alarm`**, **`Maximální teplota`**) a
+  **`Jazyk`** zůstávají vždy **pouze pro čtení**.
   - *Čerpadla a okruhy:* `teplota_zapnuti_cerpadla_tuv`, `teplota_zapnuti_cerpadla_podlahovky`,
     `teplota_zapnuti_cerpadla_cirkulace`, `teplota_vypnuti_cerpadla_podlahovky`, `teplota_vypnuti_cerpadla_cirkulace`,
     `cas_vypnuti_cerpadla`, `priorita_tuv_nastaveni`.

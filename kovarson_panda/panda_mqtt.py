@@ -44,6 +44,7 @@ from boiler_logic import (
     get_writable_param_spec,
     is_boiler_heating_state,
     is_boiler_off_state,
+    is_temp_off_select_param,
     parse_menu_values,
     resolve_climate_target_write,
     resolve_preset_mode_code,
@@ -67,7 +68,7 @@ from state_machine import (
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.13.2"
+ADDON_VERSION = "1.13.3"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -655,16 +656,39 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
     )
 
     # Entita typu Climate (Termostat) – úprava cílové teploty jen při allow_parameter_write=true
+    def _publish_temp_select(key: str, spec, enabled: bool) -> None:
+        # Odebrat případnou starou number entitu při upgradu na select
+        client.publish(f"{DISCOVERY_PREFIX}/number/kovarson_panda/{key}/config", "", retain=True)
+        sel_topic = f"{DISCOVERY_PREFIX}/select/kovarson_panda/{key}/config"
+        if enabled:
+            options = [tr["off_label"]] + [f"{v} °C" for v in range(spec.min_val, spec.max_val + 1, spec.step)]
+            sel_cfg = {
+                "name": tr["sensors"][key],
+                "unique_id": f"kovarson_panda_sel_{key}",
+                "state_topic": f"{base_topic}/{key}_select",
+                "command_topic": f"{base_topic}/cmd/set_{key}",
+                "options": options,
+                "icon": spec.icon,
+                "entity_category": "config",
+                "device": DEVICE_INFO,
+                **avail_fields,
+            }
+            client.publish(sel_topic, json.dumps(sel_cfg), retain=True)
+        else:
+            client.publish(sel_topic, "", retain=True)
+
     allow_param_write = bool(cfg.get("allow_parameter_write", False))
     for key, spec in WRITABLE_PARAMETERS.items():
+        if is_temp_off_select_param(spec):
+            _publish_temp_select(key, spec, allow_param_write)
+            continue
         num_topic = f"{DISCOVERY_PREFIX}/number/kovarson_panda/{key}/config"
         if allow_param_write:
-            state_key = "teplota_vypnuti_cerpadla_tuv_num" if key == "teplota_vypnuti_cerpadla_tuv" else key
-            num_min = 0 if (spec.allow_off and spec.unit != "°C") else spec.min_val
+            num_min = 0 if spec.allow_off else spec.min_val
             num_cfg = {
                 "name": tr["sensors"][key],
                 "unique_id": f"kovarson_panda_num_{key}",
-                "state_topic": f"{base_topic}/{state_key}",
+                "state_topic": f"{base_topic}/{key}",
                 "command_topic": f"{base_topic}/cmd/set_{key}",
                 "min": num_min,
                 "max": spec.max_val,
@@ -707,10 +731,12 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
                 client.publish(sw_topic, json.dumps(sw_cfg), retain=True)
             else:
                 client.publish(sw_topic, "", retain=True)
+        elif is_temp_off_select_param(spec):
+            _publish_temp_select(key, spec, allow_service_write)
         else:
             num_topic = f"{DISCOVERY_PREFIX}/number/kovarson_panda/{key}/config"
             if allow_service_write:
-                num_min = 0 if (spec.allow_off and spec.unit != "°C") else spec.min_val
+                num_min = 0 if spec.allow_off else spec.min_val
                 num_cfg = {
                     "name": tr["sensors"][key],
                     "unique_id": f"kovarson_panda_num_{key}",
@@ -790,7 +816,7 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
     )
 
 
-_CMD_OFF_TOKENS = frozenset({"OFF", "VYP", "WYL", "WYŁ", "AUS", "KI", "NONE"})
+_CMD_OFF_TOKENS = frozenset({"OFF", "VYP", "WYL", "WYŁ", "AUS", "KI", "ВЫКЛ", "ВИМК", "ARRÊT", "ARRET", "NONE"})
 
 
 def build_command_dispatcher(
@@ -912,11 +938,16 @@ def build_command_dispatcher(
                 else:
                     _reject_param(param_key)
                     return 400, f"Neplatná boolean hodnota pro '{param_key}'."
-            elif spec.allow_off and raw_str.upper() in _CMD_OFF_TOKENS:
+            elif spec.allow_off and (raw_str.upper() in _CMD_OFF_TOKENS or raw_str.upper() == tr["off_label"].upper()):
                 item = ("set_param", (param_key, 0))
             else:
+                num_str = raw_str
+                if spec.unit == "°C":
+                    m_deg = re.fullmatch(r"(-?\d+(?:\.\d+)?)\s*°\s*[Cc]", raw_str)
+                    if m_deg:
+                        num_str = m_deg.group(1)
                 try:
-                    fval = float(raw_str)
+                    fval = float(num_str)
                 except ValueError:
                     _reject_param(param_key)
                     return 400, f"Neplatná hodnota pro '{param_key}'."
@@ -1391,6 +1422,8 @@ def main() -> int:
         elif param_key == "teplota_vypnuti_cerpadla_tuv":
             republish_state("teplota_vypnuti_cerpadla_tuv_num")
             republish_state("water_heater_mode")
+        if is_temp_off_select_param(get_writable_param_spec(param_key)):
+            republish_state(f"{param_key}_select")
 
     def publish_param_write_result(param_key: str, final_val: int | None, final_is_off: bool) -> None:
         nonlocal last_numeric_tuv_target
@@ -1399,16 +1432,22 @@ def main() -> int:
             if final_is_off:
                 send(param_key, tr["off_label"])
                 send("teplota_vypnuti_cerpadla_tuv_num", "None")
+                send("teplota_vypnuti_cerpadla_tuv_select", tr["off_label"])
                 send("water_heater_mode", "off")
             elif final_val is not None:
                 last_numeric_tuv_target = final_val
                 send(param_key, f"{final_val} °C")
                 send("teplota_vypnuti_cerpadla_tuv_num", final_val)
+                send("teplota_vypnuti_cerpadla_tuv_select", f"{final_val} °C")
                 send("water_heater_mode", "eco")
         elif spec is not None and spec.is_bool:
             send(param_key, "ON" if final_val else "OFF")
-        elif spec is not None and spec.allow_off and spec.unit == "°C":
+        elif is_temp_off_select_param(spec):
             send(param_key, "None" if final_is_off else final_val)
+            if final_is_off:
+                send(f"{param_key}_select", tr["off_label"])
+            elif final_val is not None:
+                send(f"{param_key}_select", f"{final_val} °C")
         elif param_key == "pozadovana_teplota_kotle_ut":
             if final_val is not None:
                 send(param_key, final_val)
@@ -1686,6 +1725,13 @@ def main() -> int:
                 else:
                     send("teplota_vypnuti_cerpadla_tuv_num", "None")
                     send("water_heater_mode", "off")
+            spec = get_writable_param_spec(key)
+            if is_temp_off_select_param(spec):
+                sel_num = extract_numeric_param_value(key, value)
+                if sel_num is None:
+                    send(f"{key}_select", tr["off_label"])
+                elif spec.min_val <= sel_num <= spec.max_val:
+                    send(f"{key}_select", f"{sel_num} °C")
 
     def publish_combined_alarm() -> None:
         if lcd_alarm_res is not None and lcd_alarm_res.active:
