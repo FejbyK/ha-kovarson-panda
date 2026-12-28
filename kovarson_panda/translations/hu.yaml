@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Kazán paraméterek írásának engedélyezése HA-ból
     description: Engedélyezi a célhőmérséklet állítását a climate entitásban és 13 konfigurációs number entitást, lépésenkénti LCD-ellenőrzéssel.
+  allow_service_write:
+    name: Szervizmenü paraméterek írásának engedélyezése HA-ból
+    description: Engedélyezi 15 szervizmenü paraméter írását (14 number és 1 switch entitás). A biztonsági határértékek (Adagoló riasztási hőmérséklete, Maximális hőmérséklet) és a Nyelv mindig csak olvashatók maradnak.
   enable_water_heater:
     name: Bojler entitás (water_heater) létrehozása
     description: Bekapcsolja a natív water_heater entitást a HMV érzékelőhöz és szivattyúhoz. Hagyd kikapcsolva, ha a bemenetet másra használod (pl. radiátorok).

@@ -169,7 +169,7 @@ class ParameterWriteController:
     """Bezpečný stavový automat pro LCD-ověřený zápis parametru hlavního menu."""
 
     MAX_HOME_RETRIES = 3
-    MAX_RETURN_RETRIES = 4
+    MAX_RETURN_RETRIES = 5
     MAX_FIND_STEPS = 30
     MAX_FIND_PASSES = 2
     MAX_EDIT_STEPS = 220
@@ -197,6 +197,9 @@ class ParameterWriteController:
         self._target_is_off: bool = False
         self.page_title_norm = ""
         self._find_btn = "sipka_dolu"
+        self._is_service_menu = False
+        self._service_entry_snap: tuple[str, str, str, str] | None = None
+        self._service_sub_first_title = ""
         self.press_count = 0
         self.release_count = 0
         self.home_retries = 0
@@ -232,6 +235,9 @@ class ParameterWriteController:
         self._target_is_off = False
         self.page_title_norm = ""
         self._find_btn = "sipka_dolu"
+        self._is_service_menu = False
+        self._service_entry_snap = None
+        self._service_sub_first_title = ""
         self.press_count = 0
         self.release_count = 0
         self.home_retries = 0
@@ -255,8 +261,11 @@ class ParameterWriteController:
 
     def _set_final(self, val: int) -> None:
         key = self.param_key or self.last_param_key
-        spec = WRITABLE_PARAMETERS.get(key) if key else None
-        if spec is not None and spec.allow_off and val == spec.min_val - 1:
+        spec = get_writable_param_spec(key) if key else None
+        if spec is not None and spec.is_bool:
+            self.final_is_off = False
+            self.final_value = 1 if val else 0
+        elif spec is not None and spec.allow_off and val == spec.min_val - 1:
             self.final_is_off = True
             self.final_value = 0
         else:
@@ -265,13 +274,15 @@ class ParameterWriteController:
 
     def _format_value_label(self, val: int) -> str:
         key = self.param_key or self.last_param_key
-        spec = WRITABLE_PARAMETERS.get(key) if key else None
+        spec = get_writable_param_spec(key) if key else None
+        if spec is not None and spec.is_bool:
+            return "ANO" if val else "NE"
         if spec is not None and spec.allow_off and val == spec.min_val - 1:
             return "VYP"
         return str(val)
 
-    def start(self, param_key: str, target_val: int | None, is_main_screen: bool) -> bool:
-        spec = WRITABLE_PARAMETERS.get(param_key)
+    def start(self, param_key: str, target_val: int | bool | None, is_main_screen: bool) -> bool:
+        spec = get_writable_param_spec(param_key)
         if spec is None:
             self.last_message = f"parametr '{param_key}' není zapisovatelný."
             self.last_param_key = None
@@ -279,11 +290,23 @@ class ParameterWriteController:
             self.final_is_off = False
             return False
 
-        if spec.allow_off and (target_val is None or target_val == 0):
+        if spec.is_bool:
+            if isinstance(target_val, bool):
+                internal_target = 1 if target_val else 0
+            elif isinstance(target_val, int) and target_val in (0, 1):
+                internal_target = target_val
+            else:
+                self.last_message = f"neplatná boolean hodnota {target_val!r} pro parametr '{param_key}'."
+                self.last_param_key = param_key
+                self.final_value = None
+                self.final_is_off = False
+                return False
+            target_is_off = False
+        elif spec.allow_off and (target_val is None or target_val == 0):
             internal_target = spec.min_val - 1
             target_is_off = True
-        elif target_val is None:
-            self.last_message = f"parametr '{param_key}' nepodporuje hodnotu VYP."
+        elif target_val is None or isinstance(target_val, bool):
+            self.last_message = f"parametr '{param_key}' nepodporuje hodnotu {target_val!r}."
             self.last_param_key = param_key
             self.final_value = None
             self.final_is_off = False
@@ -304,15 +327,19 @@ class ParameterWriteController:
         self.reset()
         self.param_key = param_key
         self.last_param_key = param_key
-        self._find_btn = "sipka_nahoru" if param_key in MENU_SEARCH_UP_PARAMS else "sipka_dolu"
+        self._is_service_menu = (spec.menu == "service")
+        if self._is_service_menu:
+            self._find_btn = "sipka_nahoru" if param_key in SERVICE_MENU_SEARCH_UP_PARAMS else "sipka_dolu"
+        else:
+            self._find_btn = "sipka_nahoru" if param_key in MENU_SEARCH_UP_PARAMS else "sipka_dolu"
         self.target_val = internal_target
         self._target_is_off = target_is_off
         self.final_value = None
         self.final_is_off = False
-        target_label = "VYP" if target_is_off else str(internal_target)
+        target_label = self._format_value_label(internal_target)
 
         if is_main_screen:
-            self.state = "FIND_SEND_DOWN"
+            self.state = "SERVICE_FIND_SEND" if self._is_service_menu else "FIND_SEND_DOWN"
             self.last_message = f"hledám parametr {param_key} pro zápis hodnoty {target_label}..."
         else:
             self.state = "HOME_START_SEND"
@@ -375,7 +402,7 @@ class ParameterWriteController:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
                 self.press_count = 0
-                self.state = "FIND_SEND_DOWN"
+                self.state = "SERVICE_FIND_SEND" if self._is_service_menu else "FIND_SEND_DOWN"
                 return None
             if now >= self.wait_until:
                 if self.home_retries < self.MAX_HOME_RETRIES:
@@ -389,6 +416,111 @@ class ParameterWriteController:
                 self.reset()
                 return "aborted"
 
+        elif self.state == "SERVICE_FIND_WAIT":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_find_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if stable_snapshot is not None and is_service_menu_page(stable_snapshot):
+                self._service_entry_snap = stable_snapshot
+                self.press_count = 0
+                self.state = "SERVICE_ENTER_SEND"
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_find_snap:
+                self.find_same_count += 1
+            elif stable_snapshot is not None:
+                self.find_same_count = 0
+                self._last_find_snap = stable_snapshot
+                self.find_steps += 1
+            else:
+                self.find_same_count += 1
+
+            if self.find_steps > 1 and is_main_screen:
+                if self.find_passes + 1 < self.MAX_FIND_PASSES:
+                    self.find_passes += 1
+                    self.find_steps = 0
+                    self.find_same_count = 0
+                    self._last_find_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "SERVICE_FIND_SEND"
+                    return None
+                self.last_message = (
+                    f"stránka servisního menu nebyla nalezena před zápisem {self.param_key}."
+                )
+                self.reset()
+                return "aborted"
+
+            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
+                self.last_message = (
+                    f"stránka servisního menu nebyla nalezena ({self.find_steps} stránek)."
+                )
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self.press_count = 0
+            self.state = "SERVICE_FIND_SEND"
+            return None
+
+        elif self.state == "SERVICE_ENTER_WAIT":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._service_entry_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if (
+                stable_snapshot is None
+                or stable_snapshot == self._service_entry_snap
+                or is_main_screen
+                or is_pin_prompt_page(stable_snapshot)
+            ):
+                self.last_message = (
+                    f"servisní menu vyžaduje PIN nebo se nepodařilo otevřít pro zápis {self.param_key}."
+                )
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            parsed = parse_menu_values(stable_snapshot, tr)
+            if self.param_key in parsed:
+                spec = get_writable_param_spec(self.param_key)
+                cur_val = extract_editable_param_value(self.param_key, parsed[self.param_key])
+                if cur_val is None and spec is not None:
+                    cur_val = 0 if spec.is_bool else (spec.min_val - 1)
+                self.initial_val = cur_val
+                self.current_val = cur_val
+                self._set_final(cur_val)
+                if cur_val == self.target_val:
+                    label = self._format_value_label(cur_val)
+                    self.last_message = f"parametr {self.param_key} už má hodnotu {label}."
+                    self._enter_return_home("done")
+                    return None
+                self.page_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+                self.press_count = 0
+                self.state = "EDIT_SEND_ENTER"
+                return None
+
+            self._service_sub_first_title = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+            self._last_find_snap = stable_snapshot
+            self.find_steps = 1
+            self.find_passes = 0
+            self.find_same_count = 0
+            self.press_count = 0
+            self.state = "FIND_SEND_DOWN"
+            return None
+
         elif self.state == "FIND_WAIT_PAGE":
             early_ready = (
                 stable_snapshot is not None
@@ -398,11 +530,24 @@ class ParameterWriteController:
             if not (now >= self.wait_until or early_ready):
                 return None
 
+            if self._is_service_menu and (
+                is_main_screen or (stable_snapshot is not None and is_service_menu_page(stable_snapshot))
+            ):
+                self.last_message = (
+                    f"servisní menu bylo neočekávaně opuštěno při hledání {self.param_key}."
+                )
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
             parsed = parse_menu_values(stable_snapshot, tr) if stable_snapshot is not None else {}
             if self.param_key in parsed:
+                spec = get_writable_param_spec(self.param_key)
                 cur_val = extract_editable_param_value(self.param_key, parsed[self.param_key])
-                if cur_val is None:
-                    cur_val = WRITABLE_PARAMETERS[self.param_key].min_val - 1
+                if cur_val is None and spec is not None:
+                    cur_val = 0 if spec.is_bool else (spec.min_val - 1)
                 self.initial_val = cur_val
                 self.current_val = cur_val
                 self._set_final(cur_val)
@@ -425,7 +570,28 @@ class ParameterWriteController:
             else:
                 self.find_same_count += 1
 
-            if self.find_steps > 1 and is_main_screen:
+            if self._is_service_menu:
+                wrapped = (
+                    self.find_steps > 2
+                    and stable_snapshot is not None
+                    and self._service_sub_first_title
+                    and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._service_sub_first_title
+                )
+                if wrapped:
+                    if self.find_passes + 1 < self.MAX_FIND_PASSES:
+                        self.find_passes += 1
+                        self.find_steps = 1
+                        self.find_same_count = 0
+                        self._last_find_snap = stable_snapshot
+                        self.press_count = 0
+                        self.state = "FIND_SEND_DOWN"
+                        return None
+                    self.last_message = (
+                        f"parametr {self.param_key} nebyl v servisním menu nalezen ({self.find_passes + 1} průchody)."
+                    )
+                    self._enter_return_home("aborted")
+                    return None
+            elif self.find_steps > 1 and is_main_screen:
                 if self.find_passes + 1 < self.MAX_FIND_PASSES:
                     self.find_passes += 1
                     self.find_steps = 0
@@ -518,6 +684,17 @@ class ParameterWriteController:
                 return None
 
             if now >= self.wait_until:
+                spec = get_writable_param_spec(self.param_key) if self.param_key else None
+                if spec is not None and spec.is_bool and self.unchanged_steps == 0:
+                    self.unchanged_steps = 1
+                    self._step_dir = "sipka_dolu" if self._step_dir == "sipka_nahoru" else "sipka_nahoru"
+                    self._live_candidate_val = None
+                    self._live_candidate_count = 0
+                    self._confirmed_live_val = None
+                    self._title_mismatch_count = 0
+                    self.press_count = 0
+                    self.state = "EDIT_SEND_STEP"
+                    return None
                 self.unchanged_steps += 1
                 if self.unchanged_steps >= self.MAX_UNCHANGED_STEPS:
                     if self.current_val != self.initial_val:
@@ -572,6 +749,34 @@ class ParameterWriteController:
             if self.release_count >= self.RELEASE_COUNT:
                 self.wait_until = now + self.HOME_WAIT_S
                 self.state = "HOME_START_WAIT"
+            return ("idle", False)
+
+        if self.state == "SERVICE_FIND_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "SERVICE_FIND_RELEASE"
+            return ("sipka_dolu", True)
+        if self.state == "SERVICE_FIND_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "SERVICE_FIND_WAIT"
+            return ("idle", False)
+
+        if self.state == "SERVICE_ENTER_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "SERVICE_ENTER_RELEASE"
+            return ("enter", True)
+        if self.state == "SERVICE_ENTER_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + 1.2
+                self.state = "SERVICE_ENTER_WAIT"
             return ("idle", False)
 
         if self.state == "FIND_SEND_DOWN":
@@ -1178,13 +1383,327 @@ class TimeSyncController:
         return None
 
 
+class ServiceMenuReadController:
+    """Bezpečný stavový automat pro jednorázové načtení podmenu Servisní nastavení."""
+
+    MAX_HOME_RETRIES = 4
+    MAX_RETURN_RETRIES = 5
+    MAX_FIND_STEPS = 30
+    MAX_FIND_PASSES = 2
+    MAX_SCAN_STEPS = 30
+    RELEASE_COUNT = 2
+
+    HOME_WAIT_S = 0.6
+    FIND_WAIT_S = 1.1
+    FIND_MIN_WAIT_S = 0.4
+    ENTER_WAIT_S = 1.2
+
+    def __init__(self) -> None:
+        self.state = "IDLE"
+        self.press_count = 0
+        self.release_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_passes = 0
+        self.find_same_count = 0
+        self.pages_visited = 0
+        self.sub_same_count = 0
+        self._last_snap: tuple[str, str, str, str] | None = None
+        self._entry_snap: tuple[str, str, str, str] | None = None
+        self._first_submenu_title_norm = ""
+        self._step_sent_at = 0.0
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+        self.last_message = ""
+
+    @property
+    def active(self) -> bool:
+        return self.state != "IDLE"
+
+    def reset(self) -> None:
+        self.state = "IDLE"
+        self.press_count = 0
+        self.release_count = 0
+        self.home_retries = 0
+        self.find_steps = 0
+        self.find_passes = 0
+        self.find_same_count = 0
+        self.pages_visited = 0
+        self.sub_same_count = 0
+        self._last_snap = None
+        self._entry_snap = None
+        self._first_submenu_title_norm = ""
+        self._step_sent_at = 0.0
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+
+    def start(self, is_main_screen: bool) -> bool:
+        self.reset()
+        self.last_message = "Načítám servisní parametry..."
+        if is_main_screen:
+            self.state = "FIND_SERVICE_SEND"
+        else:
+            self.state = "HOME_START_SEND"
+        return True
+
+    def _enter_return_home(self, outcome: str) -> None:
+        self._outcome = outcome
+        self.press_count = 0
+        self.home_retries = 0
+        self.state = "RETURN_SEND_HOME"
+
+    def tick(
+        self,
+        now: float,
+        is_main_screen: bool,
+        stable_snapshot: tuple[str, str, str, str] | None,
+        on_page=None,
+    ) -> str | None:
+        if self.state == "HOME_START_WAIT":
+            if is_main_screen:
+                self.press_count = 0
+                self.state = "FIND_SERVICE_SEND"
+                return None
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_HOME_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "HOME_START_SEND"
+                    return None
+                self.last_message = "Nepodařilo se vrátit na hlavní obrazovku před čtením servisního menu."
+                self.reset()
+                return "aborted"
+
+        elif self.state == "FIND_SERVICE_WAIT":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if stable_snapshot is not None and is_service_menu_page(stable_snapshot):
+                if on_page is not None:
+                    on_page(stable_snapshot)
+                self._entry_snap = stable_snapshot
+                self.press_count = 0
+                self.state = "ENTER_SERVICE_SEND"
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_snap:
+                self.find_same_count += 1
+            elif stable_snapshot is not None:
+                self.find_same_count = 0
+                self._last_snap = stable_snapshot
+                self.find_steps += 1
+            else:
+                self.find_same_count += 1
+
+            if self.find_steps > 1 and is_main_screen:
+                if self.find_passes + 1 < self.MAX_FIND_PASSES:
+                    self.find_passes += 1
+                    self.find_steps = 0
+                    self.find_same_count = 0
+                    self._last_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "FIND_SERVICE_SEND"
+                    return None
+                self.last_message = "Stránka servisního nastavení nebyla v menu nalezena."
+                self.reset()
+                return "aborted"
+
+            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
+                self.last_message = f"Stránka servisního nastavení nebyla nalezena ({self.find_steps} stránek)."
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self.press_count = 0
+            self.state = "FIND_SERVICE_SEND"
+            return None
+
+        elif self.state == "ENTER_SERVICE_WAIT":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._entry_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if (
+                stable_snapshot is None
+                or stable_snapshot == self._entry_snap
+                or is_main_screen
+                or is_pin_prompt_page(stable_snapshot)
+            ):
+                self.last_message = "Servisní menu vyžaduje PIN nebo se nepodařilo otevřít."
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self._first_submenu_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+            self._last_snap = stable_snapshot
+            self.pages_visited = 1
+            self.sub_same_count = 0
+            if on_page is not None:
+                on_page(stable_snapshot)
+            self.press_count = 0
+            self.state = "SCAN_SEND_DOWN"
+            return None
+
+        elif self.state == "SCAN_WAIT_PAGE":
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if is_main_screen or (stable_snapshot is not None and is_service_menu_page(stable_snapshot)):
+                self.last_message = f"Načítání servisních parametrů dokončeno ({self.pages_visited} stránek)."
+                if is_main_screen:
+                    self.reset()
+                    return "done"
+                self._enter_return_home("done")
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_snap:
+                self.sub_same_count += 1
+            elif stable_snapshot is not None:
+                cur_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+                if (
+                    self.pages_visited >= 2
+                    and self._first_submenu_title_norm
+                    and cur_title_norm == self._first_submenu_title_norm
+                ):
+                    self.last_message = f"Načítání servisních parametrů dokončeno ({self.pages_visited} stránek)."
+                    self._enter_return_home("done")
+                    return None
+                self.sub_same_count = 0
+                self._last_snap = stable_snapshot
+                self.pages_visited += 1
+                if on_page is not None:
+                    on_page(stable_snapshot)
+            else:
+                self.sub_same_count += 1
+
+            if self.sub_same_count >= 2 or self.pages_visited >= self.MAX_SCAN_STEPS:
+                self.last_message = f"Načítání servisních parametrů dokončeno ({self.pages_visited} stránek)."
+                self._enter_return_home("done")
+                return None
+
+            self.press_count = 0
+            self.state = "SCAN_SEND_DOWN"
+            return None
+
+        elif self.state == "RETURN_WAIT_HOME":
+            if is_main_screen:
+                outcome = self._outcome
+                self.reset()
+                return outcome
+            if now >= self.wait_until:
+                if self.home_retries < self.MAX_RETURN_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "RETURN_SEND_HOME"
+                    return None
+                outcome = self._outcome
+                self.reset()
+                return outcome
+
+        return None
+
+    def next_tx_action(self, now: float) -> tuple[str, bool] | None:
+        if self.state == "HOME_START_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "HOME_START_RELEASE"
+            return ("zpet", True)
+        if self.state == "HOME_START_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "HOME_START_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIND_SERVICE_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "FIND_SERVICE_RELEASE"
+            return ("sipka_dolu", True)
+        if self.state == "FIND_SERVICE_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "FIND_SERVICE_WAIT"
+            return ("idle", False)
+
+        if self.state == "ENTER_SERVICE_SEND":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "ENTER_SERVICE_RELEASE"
+            return ("enter", True)
+        if self.state == "ENTER_SERVICE_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.ENTER_WAIT_S
+                self.state = "ENTER_SERVICE_WAIT"
+            return ("idle", False)
+
+        if self.state == "SCAN_SEND_DOWN":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "SCAN_RELEASE_DOWN"
+            return ("sipka_dolu", True)
+        if self.state == "SCAN_RELEASE_DOWN":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "SCAN_WAIT_PAGE"
+            return ("idle", False)
+
+        if self.state == "RETURN_SEND_HOME":
+            self.press_count += 1
+            if self.press_count >= 2:
+                self.release_count = 0
+                self.state = "RETURN_RELEASE_HOME"
+            return ("zpet", True)
+        if self.state == "RETURN_RELEASE_HOME":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "RETURN_WAIT_HOME"
+            return ("idle", False)
+
+        return None
+
+
 from boiler_logic import (  # noqa: E402
     DAY_KEYS_ORDER,
     MENU_SEARCH_UP_PARAMS,
+    SERVICE_MENU_SEARCH_UP_PARAMS,
+    SERVICE_WRITABLE_PARAMETERS,
     WRITABLE_PARAMETERS,
     circular_step_direction,
     extract_editable_param_value,
     extract_numeric_param_value,
+    get_writable_param_spec,
+    is_pin_prompt_page,
+    is_service_menu_page,
     is_time_setup_page,
     parse_menu_values,
     parse_time_field,

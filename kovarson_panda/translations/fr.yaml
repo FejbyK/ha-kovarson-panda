@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Autoriser l'écriture des paramètres chaudière depuis HA
     description: Active le réglage de température cible sur l'entité climate et 13 entités number de configuration avec vérification étape par étape sur l'écran LCD.
+  allow_service_write:
+    name: Autoriser l'écriture des paramètres du menu service depuis HA
+    description: Active l'écriture de 15 paramètres du menu service (14 entités number et 1 switch). Les limites de sécurité (Température vis d'alimentation – alarme, Température maximale) et la Langue restent toujours en lecture seule.
   enable_water_heater:
     name: Créer l'entité chauffe-eau (water_heater)
     description: Active l'entité native water_heater pour la sonde et la pompe ECS. Laisser désactivé si l'entrée ECS sert à un autre usage (ex. radiateurs).

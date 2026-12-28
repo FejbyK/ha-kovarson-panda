@@ -33,6 +33,19 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   parametry hlavního menu (vč. zápisu stavu `VYP` / `0` u 5 podporovaných položek). Každý krok zápisu je ověřován přímo
   z LCD displeje (včetně bezpečnostní pojistky proti opuštění stránky parametru, návratu UI při odmítnutí a úplného
   zablokování zápisu při aktivním alarmu kotle).
+- **Servisní menu (`nacist_servisni_parametry` a `allow_service_write`)**: Všech 18 položek podmenu *Servisní nastavení*
+  je vystaveno jako diagnostické entity (`17` senzorů + `1` binární senzor `priorita_tuv_nastaveni`) a načítá se
+  výhradně ručním tlačítkem **Načíst servisní parametry** (`nacist_servisni_parametry`, neběží samo po startu ani v
+  intervalu; pokud jiný firmware vyžaduje PIN, makro to bezpečně pozná a vrátí se domů). Volitelný zápis přes
+  samostatnou volbu **`allow_service_write`** (výchozí `false`) zpřístupní **14 `number` entit** a **1 `switch` entitu**
+  (`priorita_tuv_nastaveni`) s LCD ověřením každého kroku a blokací při alarmu. Bezpečnostní limity
+  (**`Teplota podavače – alarm`**, **`Maximální teplota`**) a **`Jazyk`** zůstávají vždy **pouze pro čtení**.
+  - *Čerpadla a okruhy:* `teplota_zapnuti_cerpadla_tuv`, `teplota_zapnuti_cerpadla_podlahovky`,
+    `teplota_zapnuti_cerpadla_cirkulace`, `teplota_vypnuti_cerpadla_podlahovky`, `teplota_vypnuti_cerpadla_cirkulace`,
+    `cas_vypnuti_cerpadla`, `priorita_tuv_nastaveni`.
+  - *Spalování a regulace:* `hystereze`, `maximalni_vykon_ventilatoru`, `minimalni_vykon_ventilatoru`,
+    `minimalni_teplota`, `doba_topeni`, `doba_uhasinani`, `doba_presypavani_paliva`, `cas_nedostatku_paliva`.
+  - *Pouze pro čtení:* `teplota_podavace_alarm`, `maximalni_teplota`, `servis_jazyk`.
 - **Entita bojleru TUV (`enable_water_heater`) a vlastní název čidla (`tuv_sensor_name`)**: Volba `enable_water_heater`
   je ve výchozím nastavení vypnutá (`false`), aby nepřidávala nežádoucí entitu uživatelům, kteří vstup TUV používají
   jinak (např. na měření teploty vody v radiátorech). V `tuv_sensor_name` lze navíc zadat vlastní zobrazovaný název

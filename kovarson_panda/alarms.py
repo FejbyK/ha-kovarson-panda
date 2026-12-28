@@ -25,7 +25,7 @@ KNOWN_STATUS_BITS = {
 _AUX_TEMP_RE = re.compile(r"\b(?:ttuv|tpod|tcir|tpdl)\s*=")
 _PURE_TZAD_RE = re.compile(r"tzad\s*=\s*\d+\s*°?c?")
 _PURE_SETTING_VALUE_RE = re.compile(
-    r"(?:-?\d+\s*(?:°?c|%|min|s)|\d+m\s*:\s*\d+s|vyp|zap|off|on|v\d+.*)"
+    r"(?:-?\d+\s*(?:°?c|%|min|h|s)|\d+m\s*:\s*\d+s|\d+|vyp|zap|off|on|ano|ne|tak|nie|yes|no|ja|nein|v\d+.*)"
 )
 _CRITICAL_NON_SETTING_RE = re.compile(
     r"vadn|vymen|pretopen|prehrat|przegrz|overheat|uberhitz|zamrz|zamarz|frost|kles|spadek"
@@ -58,6 +58,14 @@ _MENU_TITLE_SUBSTRINGS = (
     "doba uhasinani",
     "presypani",
     "jazyk",
+    "teplota podavace - alarm",
+    "cas nedostatku",
+    "doba presypavani",
+    "maximalni vykon",
+    "minimalni vykon",
+    "teplota zap-",
+    "teplota vyp-",
+    "priorita t.u.v.",
     # PL
     "ustawienia serwisowe",
     "ustawienie czasu",
@@ -71,6 +79,10 @@ _MENU_TITLE_SUBSTRINGS = (
     "temperatura zadana",
     "temperatura zalaczenia",
     "temperatura wylaczenia",
+    "temperatura podajnika",
+    "czas braku",
+    "maksymalna moc",
+    "minimalna moc",
     # EN
     "service settings",
     "time settings",
@@ -82,6 +94,9 @@ _MENU_TITLE_SUBSTRINGS = (
     "pump stop",
     "eco offset",
     "night offset",
+    "feeder alarm",
+    "fuel shortage",
+    "hysteresis",
     # DE
     "serviceeinstellung",
     "zeiteinstellung",

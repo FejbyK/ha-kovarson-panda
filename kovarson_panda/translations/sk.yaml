@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Povoliť zápis parametrov kotla z HA
     description: Sprístupní nastavenie cieľovej teploty v entite climate a 13 konfiguračných number entít s overením každého kroku na LCD displeji.
+  allow_service_write:
+    name: Povoliť zápis servisných parametrov z HA
+    description: Sprístupní zápis 15 parametrov zo servisného menu (14 number a 1 switch entita). Bezpečnostné limity (Teplota podávača – alarm, Maximálna teplota) a Jazyk zostávajú vždy len na čítanie.
   enable_water_heater:
     name: Vytvoriť entitu bojlera (water_heater)
     description: Zapne natívnu entitu water_heater pre snímač a čerpadlo TÚV. Nechajte vypnuté, ak vstup TÚV používate na iný účel (napr. radiátory).

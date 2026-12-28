@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Consenti la scrittura dei parametri caldaia da HA
     description: Abilita la temperatura target nell'entità climate e 13 entità number di configurazione con verifica passo-passo su display LCD.
+  allow_service_write:
+    name: Consenti la scrittura dei parametri del menu di servizio da HA
+    description: Abilita la scrittura di 15 parametri del menu di servizio (14 entità number e 1 switch). I limiti di sicurezza (Temperatura alimentatore – allarme, Temperatura massima) e Lingua restano sempre in sola lettura.
   enable_water_heater:
     name: Crea entità bollitore (water_heater)
     description: Abilita l'entità nativa water_heater per sensore e pompa ACS. Lasciare disattivato se l'ingresso ACS è usato per altro (es. radiatori).

@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Schreiben von Kesselparametern aus HA erlauben
     description: Aktiviert die Solltemperatur-Steuerung in der climate-Entität und 13 Konfigurations-number-Entitäten mit schrittweiser LCD-Prüfung.
+  allow_service_write:
+    name: Schreiben von Service-Menü-Parametern aus HA erlauben
+    description: Aktiviert das Schreiben von 15 Parametern aus dem Servicemenü (14 number- und 1 switch-Entität). Sicherheitsgrenzwerte (Förderer-Alarmtemperatur, Maximaltemperatur) und Sprache bleiben immer schreibgeschützt.
   enable_water_heater:
     name: Warmwasser-Entität (water_heater) erstellen
     description: Aktiviert die native water_heater-Entität für Warmwassersensor und -pumpe. Deaktiviert lassen, wenn der Eingang anders genutzt wird (z. B. Heizkörper).

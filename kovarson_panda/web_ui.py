@@ -8,7 +8,7 @@ import os
 import threading
 from typing import Callable
 
-from boiler_logic import WRITABLE_PARAMETERS
+from boiler_logic import SERVICE_WRITABLE_PARAMETERS, WRITABLE_PARAMETERS
 
 MAX_BODY_BYTES = 512
 DEFAULT_INGRESS_PORT = 8099
@@ -113,6 +113,17 @@ class WebUIState:
             }
             for k, s in WRITABLE_PARAMETERS.items()
         }
+        service_param_specs = {
+            k: {
+                "min": s.min_val,
+                "max": s.max_val,
+                "step": s.step,
+                "unit": s.unit or "",
+                "allow_off": s.allow_off,
+                "is_bool": s.is_bool,
+            }
+            for k, s in SERVICE_WRITABLE_PARAMETERS.items()
+        }
         return {
             "seq": self.seq,
             "lcd_lines": list(self.lcd_lines),
@@ -126,6 +137,7 @@ class WebUIState:
             "rs485_stats": dict(self.rs485_stats),
             "config": dict(self.config_info),
             "param_specs": param_specs,
+            "service_param_specs": service_param_specs,
             "labels": {
                 "sensors": dict(self.tr.get("sensors", {})),
                 "binary_sensors": dict(self.tr.get("binary_sensors", {})),

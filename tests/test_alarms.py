@@ -111,6 +111,28 @@ class TestAlarmsDetection(unittest.TestCase):
             ("NASOBEK", "PODAVANI", "", "4"),
             ("TEPLOTA", "PODAVACE", "", "70 °C"),
             ("TEPLOTA", "PODAVACE", "- ALARM", "70 °C"),
+            # Real v2.22c Service Menu screens (steady and blinking blank L3)
+            ("Jazyk", "", "", "cesky"),
+            ("Teplota zap-", "nuti t.u.v.", "cerpadla", "VYP"),
+            ("Teplota zap-", "nuti podl.", "cerpadla", "VYP"),
+            ("Teplota zap-", "nuti cirk.", "cerpadla", "VYP"),
+            ("Teplota vyp-", "nuti podl.", "cerpadla", "VYP"),
+            ("Teplota vyp-", "nuti cirk.", "cerpadla", "VYP"),
+            ("Doba", "uhasinani", "", "2h"),
+            ("Doba", "topeni", "", "4h"),
+            ("Doba", "presypavani", "paliva", "5min"),
+            ("Teplota", "podavace", "- alarm", "70°C"),
+            ("Teplota", "podavace", "- alarm", ""),
+            ("Priorita", "t.u.v.", "", "NE"),
+            ("Priorita", "t.u.v.", "", ""),
+            ("Cas", "vypnuti", "cerpadla", "3min"),
+            ("Cas", "nedostatku", "paliva", "90min"),
+            ("Cas", "nedostatku", "paliva", ""),
+            ("Maximalni", "vykon", "ventilatoru", "45"),
+            ("Minimalni", "vykon", "ventilatoru", "23"),
+            ("", "Hystereze", "", "2°C"),
+            ("Maximalni", "teplota", "", "80°C"),
+            ("Minimalni", "teplota", "", "40°C"),
         ]
         for snap in menu_snaps:
             with self.subTest(snap=snap):

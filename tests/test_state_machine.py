@@ -6,7 +6,7 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kovarson_panda")))
 
 from i18n import TRANSLATIONS
-from state_machine import ParameterWriteController, TimeSyncController
+from state_machine import ParameterWriteController, ServiceMenuReadController, TimeSyncController
 
 
 def _press_tx(ctrl, t: float, expected_btn: str):
@@ -294,6 +294,190 @@ class TestParameterWriteController(unittest.TestCase):
         self.assertFalse(ctrl.start("pozadovana_teplota_kotle_ut", None, True))
         self.assertFalse(ctrl.active)
 
+    def test_service_menu_rejects_readonly_safety_and_language_params(self):
+        ctrl = ParameterWriteController()
+        for ro_key, val in (
+            ("servis_jazyk", 1),
+            ("teplota_podavace_alarm", 75),
+            ("maximalni_teplota", 85),
+        ):
+            with self.subTest(key=ro_key):
+                self.assertFalse(ctrl.start(ro_key, val, True))
+                self.assertFalse(ctrl.active)
+
+    def test_service_menu_numeric_write_uses_up_search_and_two_step_exit(self):
+        ctrl = ParameterWriteController()
+        self.assertTrue(ctrl.start("hystereze", 3, True))
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        t = 0.0
+
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, ("Jazyk", "", "", "cesky"), self.tr))
+        t += 1.0
+        # hystereze is in SERVICE_MENU_SEARCH_UP_PARAMS -> sipka_nahoru inside submenu
+        _press_tx(ctrl, t, "sipka_nahoru")
+        hyst_page = ("", "Hystereze", "", "2°C")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, hyst_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, hyst_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "sipka_nahoru")
+        ctrl.on_live_snapshot(("", "Hystereze", "", "3°C"), self.tr)
+        ctrl.on_live_snapshot(("", "Hystereze", "", "3°C"), self.tr)
+        self.assertIsNone(ctrl.tick(t + 0.6, False, hyst_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, ("", "Hystereze", "", "3°C"), self.tr))
+        t += 1.0
+        # Two-level exit: first zpet lands on Servisni nastaveni, second on main screen
+        _press_tx(ctrl, t, "zpet")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertEqual(ctrl.tick(t + 0.4, True, main_page, self.tr), "done")
+        self.assertEqual(ctrl.final_value, 3)
+        self.assertFalse(ctrl.final_is_off)
+
+    def test_service_menu_allow_off_pump_write_both_directions(self):
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        pump_title = ("Teplota zap-", "nuti t.u.v.", "cerpadla")
+
+        # VYP -> 21°C
+        ctrl = ParameterWriteController()
+        self.assertTrue(ctrl.start("teplota_zapnuti_cerpadla_tuv", 21, True))
+        t = 0.0
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, ("Jazyk", "", "", "cesky"), self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, (*pump_title, "VYP"), self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, (*pump_title, "VYP"), self.tr))
+        t += 1.0
+        for val in (20, 21):
+            _press_tx(ctrl, t, "sipka_nahoru")
+            ctrl.on_live_snapshot((*pump_title, f"{val}°C"), self.tr)
+            ctrl.on_live_snapshot((*pump_title, f"{val}°C"), self.tr)
+            self.assertIsNone(ctrl.tick(t + 0.6, False, (*pump_title, "VYP"), self.tr))
+            t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, (*pump_title, "21°C"), self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertEqual(ctrl.tick(t + 0.4, True, main_page, self.tr), "done")
+        self.assertEqual(ctrl.final_value, 21)
+        self.assertFalse(ctrl.final_is_off)
+
+        # 20°C -> VYP
+        ctrl2 = ParameterWriteController()
+        self.assertTrue(ctrl2.start("teplota_zapnuti_cerpadla_tuv", 0, True))
+        t = 0.0
+        _press_tx(ctrl2, t, "sipka_dolu")
+        self.assertIsNone(ctrl2.tick(t + 0.8, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.8, False, (*pump_title, "20°C"), self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.9, False, (*pump_title, "20°C"), self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "sipka_dolu")
+        ctrl2.on_live_snapshot((*pump_title, "VYP"), self.tr)
+        ctrl2.on_live_snapshot((*pump_title, "VYP"), self.tr)
+        self.assertIsNone(ctrl2.tick(t + 0.6, False, (*pump_title, "20°C"), self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.9, False, (*pump_title, "VYP"), self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "zpet")
+        self.assertEqual(ctrl2.tick(t + 0.4, True, main_page, self.tr), "done")
+        self.assertTrue(ctrl2.final_is_off)
+        self.assertEqual(ctrl2.final_value, 0)
+
+    def test_service_menu_bool_write_direct_and_flipped_direction(self):
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        prio_page = ("Priorita", "t.u.v.", "", "NE")
+
+        # Direct UP toggle NE -> ANO
+        ctrl = ParameterWriteController()
+        self.assertTrue(ctrl.start("priorita_tuv_nastaveni", 1, True))
+        t = 0.0
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, ("Jazyk", "", "", "cesky"), self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "sipka_nahoru")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Priorita", "t.u.v.", "", "ANO"), self.tr)
+        ctrl.on_live_snapshot(("Priorita", "t.u.v.", "", "ANO"), self.tr)
+        self.assertIsNone(ctrl.tick(t + 0.6, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, ("Priorita", "t.u.v.", "", "ANO"), self.tr))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertEqual(ctrl.tick(t + 0.4, True, main_page, self.tr), "done")
+        self.assertEqual(ctrl.final_value, 1)
+
+        # Fallback: UP does not toggle -> timeout flips direction to DOWN -> ANO
+        ctrl2 = ParameterWriteController()
+        self.assertTrue(ctrl2.start("priorita_tuv_nastaveni", True, True))
+        t = 0.0
+        _press_tx(ctrl2, t, "sipka_dolu")
+        self.assertIsNone(ctrl2.tick(t + 0.8, False, svc_entry, self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.8, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.9, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "sipka_nahoru")
+        # Wait past EDIT_STEP_WAIT_S with no change -> flips to sipka_dolu
+        self.assertIsNone(ctrl2.tick(t + 2.0, False, prio_page, self.tr))
+        t += 2.1
+        _press_tx(ctrl2, t, "sipka_dolu")
+        ctrl2.on_live_snapshot(("Priorita", "t.u.v.", "", "ANO"), self.tr)
+        ctrl2.on_live_snapshot(("Priorita", "t.u.v.", "", "ANO"), self.tr)
+        self.assertIsNone(ctrl2.tick(t + 0.6, False, prio_page, self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "enter")
+        self.assertIsNone(ctrl2.tick(t + 0.9, False, ("Priorita", "t.u.v.", "", "ANO"), self.tr))
+        t += 1.0
+        _press_tx(ctrl2, t, "zpet")
+        self.assertEqual(ctrl2.tick(t + 0.4, True, main_page, self.tr), "done")
+        self.assertEqual(ctrl2.final_value, 1)
+
+    def test_service_menu_write_aborts_on_pin_prompt(self):
+        ctrl = ParameterWriteController()
+        self.assertTrue(ctrl.start("hystereze", 3, True))
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, svc_entry, self.tr))
+        _press_tx(ctrl, 1.0, "enter")
+        self.assertIsNone(ctrl.tick(1.8, False, ("Zadejte", "kod", "", "0000"), self.tr))
+        self.assertIn("PIN", ctrl.last_message)
+        _press_tx(ctrl, 2.0, "zpet")
+        self.assertEqual(ctrl.tick(2.4, True, ("0:30   D/N", "", "", "Dozor"), self.tr), "aborted")
+
 
 class TestTimeSyncController(unittest.TestCase):
     def test_full_three_field_happy_path_with_circular_wrap_and_blink(self):
@@ -580,6 +764,72 @@ class TestTimeSyncController(unittest.TestCase):
         # At 12 s elapsed -> commit safely before boiler edit timeout
         self.assertIsNone(ctrl.tick(22.1, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 47)))
         self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
+
+
+class TestServiceMenuReadController(unittest.TestCase):
+    def test_scan_full_circle_and_two_step_exit(self):
+        ctrl = ServiceMenuReadController()
+        seen = []
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        sub_pages = [
+            ("Jazyk", "", "", "cesky"),
+            ("Doba", "uhasinani", "", "2h"),
+            ("", "Hystereze", "", "2°C"),
+        ]
+        self.assertTrue(ctrl.start(is_main_screen=True))
+        t = 0.0
+
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, svc_entry, on_page=seen.append))
+        t += 1.0
+        _press_tx(ctrl, t, "enter")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, sub_pages[0], on_page=seen.append))
+        t += 1.0
+        for p in sub_pages[1:]:
+            _press_tx(ctrl, t, "sipka_dolu")
+            self.assertIsNone(ctrl.tick(t + 0.8, False, p, on_page=seen.append))
+            t += 1.0
+        # Wrap back to Jazyk -> stops and returns home
+        _press_tx(ctrl, t, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(t + 0.8, False, sub_pages[0], on_page=seen.append))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertIsNone(ctrl.tick(t + 0.9, False, svc_entry, on_page=seen.append))
+        t += 1.0
+        _press_tx(ctrl, t, "zpet")
+        self.assertEqual(ctrl.tick(t + 0.4, True, main_page, on_page=seen.append), "done")
+        self.assertEqual(seen, [svc_entry, *sub_pages])
+        self.assertIn("3 stránek", ctrl.last_message)
+        self.assertFalse(ctrl.active)
+
+    def test_aborts_cleanly_on_pin_prompt_and_unchanged_entry_page(self):
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        for after_enter in (("Zadejte", "kod", "", "0000"), svc_entry):
+            with self.subTest(after_enter=after_enter):
+                ctrl = ServiceMenuReadController()
+                seen = []
+                self.assertTrue(ctrl.start(is_main_screen=True))
+                _press_tx(ctrl, 0.0, "sipka_dolu")
+                self.assertIsNone(ctrl.tick(0.8, False, svc_entry, on_page=seen.append))
+                _press_tx(ctrl, 1.0, "enter")
+                self.assertIsNone(ctrl.tick(2.5, False, after_enter, on_page=seen.append))
+                self.assertIn("PIN", ctrl.last_message)
+                _press_tx(ctrl, 3.0, "zpet")
+                self.assertEqual(ctrl.tick(3.4, True, main_page, on_page=seen.append), "aborted")
+                self.assertEqual(seen, [svc_entry])
+
+    def test_starts_from_non_main_screen(self):
+        ctrl = ServiceMenuReadController()
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        self.assertTrue(ctrl.start(is_main_screen=False))
+        _press_tx(ctrl, 0.0, "zpet")
+        self.assertIsNone(ctrl.tick(0.4, True, main_page))
+        _press_tx(ctrl, 1.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(1.8, False, svc_entry))
+        self.assertEqual(ctrl.state, "ENTER_SERVICE_SEND")
 
 
 if __name__ == "__main__":

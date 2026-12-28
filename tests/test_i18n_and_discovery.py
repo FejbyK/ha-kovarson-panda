@@ -452,6 +452,113 @@ class TestI18nAndDiscovery(unittest.TestCase):
         )
         self.assertIsNone(res_none)
 
+    def test_service_menu_discovery_and_allow_service_write_separation(self):
+        fake_off = FakeMqttClient()
+        panda_mqtt.publish_discovery(
+            fake_off,
+            {
+                "base_topic": "kovarson_panda",
+                "allow_raw_buttons": False,
+                "allow_parameter_write": True,
+                "allow_service_write": False,
+            },
+            "cs",
+            "kovarson_panda/availability",
+        )
+        btn_cfg = json.loads(fake_off.published["homeassistant/button/kovarson_panda/nacist_servisni_parametry/config"])
+        self.assertEqual(btn_cfg["command_topic"], "kovarson_panda/cmd/nacist_servisni_parametry")
+        self.assertEqual(btn_cfg["icon"], "mdi:wrench-cog")
+
+        for ro_key in ("servis_jazyk", "teplota_podavace_alarm", "maximalni_teplota"):
+            sens = json.loads(fake_off.published[f"homeassistant/sensor/kovarson_panda/{ro_key}/config"])
+            self.assertEqual(sens["entity_category"], "diagnostic")
+
+        prio_bs = json.loads(fake_off.published["homeassistant/binary_sensor/kovarson_panda/priorita_tuv_nastaveni/config"])
+        self.assertEqual(prio_bs["entity_category"], "diagnostic")
+
+        for key, spec in panda_mqtt.SERVICE_WRITABLE_PARAMETERS.items():
+            domain = "switch" if spec.is_bool else "number"
+            self.assertEqual(fake_off.published[f"homeassistant/{domain}/kovarson_panda/{key}/config"], "")
+
+        fake_on = FakeMqttClient()
+        panda_mqtt.publish_discovery(
+            fake_on,
+            {
+                "base_topic": "kovarson_panda",
+                "allow_raw_buttons": False,
+                "allow_parameter_write": False,
+                "allow_service_write": True,
+            },
+            "cs",
+            "kovarson_panda/availability",
+        )
+        # Main menu number entities remain hidden while service entities appear
+        self.assertEqual(fake_on.published["homeassistant/number/kovarson_panda/doba_podavani/config"], "")
+        self.assertEqual(len(panda_mqtt.SERVICE_WRITABLE_PARAMETERS), 15)
+        for key, spec in panda_mqtt.SERVICE_WRITABLE_PARAMETERS.items():
+            domain = "switch" if spec.is_bool else "number"
+            ent = json.loads(fake_on.published[f"homeassistant/{domain}/kovarson_panda/{key}/config"])
+            self.assertEqual(ent["command_topic"], f"kovarson_panda/cmd/set_{key}")
+            self.assertEqual(ent["entity_category"], "config")
+        for ro_key in ("servis_jazyk", "teplota_podavace_alarm", "maximalni_teplota"):
+            self.assertNotIn(f"homeassistant/number/kovarson_panda/{ro_key}/config", fake_on.published)
+
+    def test_service_menu_commands_security_and_config(self):
+        # allow_service_write=False blocks writes even if allow_parameter_write=True
+        q_off = queue.Queue(maxsize=8)
+        now_val = [10.0]
+        d_off = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_parameter_write": True, "allow_service_write": False},
+            q_off,
+            clock=lambda: now_val[0],
+        )
+        self.assertEqual(d_off("set_hystereze", "3")[0], 403)
+        self.assertEqual(d_off("set_priorita_tuv_nastaveni", "ON")[0], 403)
+        self.assertEqual(d_off("nacist_servisni_parametry", "PRESS")[0], 200)
+        now_val[0] = 10.5
+        self.assertEqual(d_off("nacist_servisni_parametry", "PRESS")[0], 429)
+        self.assertEqual(q_off.get_nowait(), ("nacist_servisni_parametry", None))
+        self.assertTrue(q_off.empty())
+
+        # allow_service_write=True allows the 15 service items, but ALWAYS rejects safety/language keys
+        q_on = queue.Queue(maxsize=16)
+        d_on = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_parameter_write": False, "allow_service_write": True},
+            q_on,
+        )
+        self.assertEqual(d_on("set_hystereze", "3")[0], 200)
+        self.assertEqual(d_on("set_priorita_tuv_nastaveni", "ON")[0], 200)
+        self.assertEqual(d_on("set_priorita_tuv_nastaveni", "NE")[0], 200)
+        self.assertEqual(d_on("set_priorita_tuv_nastaveni", "ANO")[0], 200)
+        self.assertEqual(d_on("set_priorita_tuv_nastaveni", "OFF")[0], 200)
+        self.assertEqual(d_on("set_doba_uhasinani", "VYP")[0], 200)
+        self.assertEqual(d_on("set_teplota_zapnuti_cerpadla_tuv", "0")[0], 200)
+        self.assertEqual(d_on("set_servis_jazyk", "english")[0], 400)
+        self.assertEqual(d_on("set_teplota_podavace_alarm", "75")[0], 400)
+        self.assertEqual(d_on("set_maximalni_teplota", "90")[0], 400)
+        self.assertEqual(d_on("set_doba_podavani", "15")[0], 403)
+        self.assertEqual(
+            [q_on.get_nowait() for _ in range(7)],
+            [
+                ("set_param", ("hystereze", 3)),
+                ("set_param", ("priorita_tuv_nastaveni", 1)),
+                ("set_param", ("priorita_tuv_nastaveni", 0)),
+                ("set_param", ("priorita_tuv_nastaveni", 1)),
+                ("set_param", ("priorita_tuv_nastaveni", 0)),
+                ("set_param", ("doba_uhasinani", 0)),
+                ("set_param", ("teplota_zapnuti_cerpadla_tuv", 0)),
+            ],
+        )
+        self.assertTrue(q_on.empty())
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"allow_service_write": True}, tf)
+            ok_path = tf.name
+        try:
+            self.assertTrue(panda_mqtt.load_config(ok_path)["allow_service_write"])
+        finally:
+            os.unlink(ok_path)
+
 
 if __name__ == "__main__":
     unittest.main()

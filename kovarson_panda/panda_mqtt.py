@@ -35,11 +35,13 @@ from alarms import (
 )
 from boiler_logic import (
     DAY_KEYS_ORDER,
+    SERVICE_WRITABLE_PARAMETERS,
     WRITABLE_PARAMETERS,
     compute_clock_drift_minutes,
     detect_dhw_priority,
     extract_numeric_param_value,
     format_lcd_preview,
+    get_writable_param_spec,
     is_boiler_heating_state,
     is_boiler_off_state,
     parse_menu_values,
@@ -56,11 +58,16 @@ from protocol import (
     validate_serial_url,
     verify_incoming_frame_crc,
 )
-from state_machine import ParameterWriteController, PresetModeController, TimeSyncController
+from state_machine import (
+    ParameterWriteController,
+    PresetModeController,
+    ServiceMenuReadController,
+    TimeSyncController,
+)
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.12.4"
+ADDON_VERSION = "1.13.0"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -136,6 +143,24 @@ SENSORS = {
     "odchylka_casu_kotle":          ("duration", "min", "measurement", "diagnostic"),
     "stav_operace":                 (None, None, None, "diagnostic"),
     "rs485_kvalita":                (None, "%", "measurement", "diagnostic"),
+    # Parametry ze servisního menu (načítají se ručním tlačítkem "Načíst servisní parametry")
+    "servis_jazyk":                        (None, None, None, "diagnostic"),
+    "teplota_zapnuti_cerpadla_tuv":        ("temperature", "°C", "measurement", "diagnostic"),
+    "teplota_zapnuti_cerpadla_podlahovky": ("temperature", "°C", "measurement", "diagnostic"),
+    "teplota_zapnuti_cerpadla_cirkulace":  ("temperature", "°C", "measurement", "diagnostic"),
+    "teplota_vypnuti_cerpadla_podlahovky": ("temperature", "°C", "measurement", "diagnostic"),
+    "teplota_vypnuti_cerpadla_cirkulace":  ("temperature", "°C", "measurement", "diagnostic"),
+    "doba_uhasinani":                      ("duration", "h", "measurement", "diagnostic"),
+    "doba_topeni":                         ("duration", "h", "measurement", "diagnostic"),
+    "doba_presypavani_paliva":             ("duration", "min", "measurement", "diagnostic"),
+    "teplota_podavace_alarm":              ("temperature", "°C", "measurement", "diagnostic"),
+    "cas_vypnuti_cerpadla":                ("duration", "min", "measurement", "diagnostic"),
+    "cas_nedostatku_paliva":               ("duration", "min", "measurement", "diagnostic"),
+    "maximalni_vykon_ventilatoru":         (None, None, "measurement", "diagnostic"),
+    "minimalni_vykon_ventilatoru":         (None, None, "measurement", "diagnostic"),
+    "hystereze":                           (None, "°C", "measurement", "diagnostic"),
+    "maximalni_teplota":                   ("temperature", "°C", "measurement", "diagnostic"),
+    "minimalni_teplota":                   ("temperature", "°C", "measurement", "diagnostic"),
 }
 
 # Formát: key: (device_class, entity_category, icon)
@@ -152,6 +177,7 @@ BINARY_SENSORS = {
     "alarm_dioda":         ("problem", "diagnostic", "mdi:alarm-light"),
     "porucha_cidla":       ("problem", "diagnostic", "mdi:thermometer-alert"),
     "priorita_tuv":        (None, None, "mdi:water-boiler"),
+    "priorita_tuv_nastaveni": (None, "diagnostic", "mdi:water-boiler-auto"),
 }
 
 # Staré / nepoužívané entity, které se při startu automaticky smažou z HA
@@ -327,6 +353,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
     strict_crc = bool(opts.get("strict_crc", False))
     allow_raw_buttons = bool(opts.get("allow_raw_buttons", False))
     allow_parameter_write = bool(opts.get("allow_parameter_write", False))
+    allow_service_write = bool(opts.get("allow_service_write", False))
     enable_water_heater = bool(opts.get("enable_water_heater", False))
     tuv_sensor_name = validate_tuv_sensor_name(opts.get("tuv_sensor_name") or "")
     enable_web_ui = bool(opts.get("enable_web_ui", True))
@@ -352,6 +379,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
         "strict_crc": strict_crc,
         "allow_raw_buttons": allow_raw_buttons,
         "allow_parameter_write": allow_parameter_write,
+        "allow_service_write": allow_service_write,
         "enable_water_heater": enable_water_heater,
         "tuv_sensor_name": tuv_sensor_name,
         "enable_web_ui": enable_web_ui,
@@ -529,6 +557,12 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
         elif key == "rs485_kvalita":
             cfg_payload["icon"] = "mdi:signal-variant"
             cfg_payload["json_attributes_topic"] = f"{base_topic}/rs485_kvalita_attributes"
+        elif key == "servis_jazyk":
+            cfg_payload["icon"] = "mdi:translate"
+        elif key == "teplota_podavace_alarm":
+            cfg_payload["icon"] = "mdi:fire-alert"
+        elif key == "maximalni_teplota":
+            cfg_payload["icon"] = "mdi:thermometer-high"
         client.publish(f"{DISCOVERY_PREFIX}/sensor/kovarson_panda/{key}/config", json.dumps(cfg_payload), retain=True)
 
     for key, (dev_class, entity_category, icon) in BINARY_SENSORS.items():
@@ -603,6 +637,21 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
     }
     client.publish(f"{DISCOVERY_PREFIX}/button/kovarson_panda/synchronizovat_cas/config", json.dumps(sync_time_cfg), retain=True)
 
+    service_params_cfg = {
+        "name": tr["buttons"]["nacist_servisni_parametry"],
+        "unique_id": "kovarson_panda_nacist_servisni_parametry",
+        "command_topic": f"{base_topic}/cmd/nacist_servisni_parametry",
+        "payload_press": "PRESS",
+        "icon": "mdi:wrench-cog",
+        "device": DEVICE_INFO,
+        **avail_fields,
+    }
+    client.publish(
+        f"{DISCOVERY_PREFIX}/button/kovarson_panda/nacist_servisni_parametry/config",
+        json.dumps(service_params_cfg),
+        retain=True,
+    )
+
     # Entita typu Climate (Termostat) – úprava cílové teploty jen při allow_parameter_write=true
     allow_param_write = bool(cfg.get("allow_parameter_write", False))
     for key, spec in WRITABLE_PARAMETERS.items():
@@ -631,6 +680,56 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
             client.publish(num_topic, json.dumps(num_cfg), retain=True)
         else:
             client.publish(num_topic, "", retain=True)
+
+    # Servisní menu – zápis povolen výhradně přes samostatnou volbu allow_service_write
+    # (bezpečnostní limity teplota_podavace_alarm, maximalni_teplota a servis_jazyk zde nikdy nejsou)
+    allow_service_write = bool(cfg.get("allow_service_write", False))
+    for key, spec in SERVICE_WRITABLE_PARAMETERS.items():
+        if spec.is_bool:
+            sw_topic = f"{DISCOVERY_PREFIX}/switch/kovarson_panda/{key}/config"
+            if allow_service_write:
+                sw_cfg = {
+                    "name": tr["binary_sensors"][key],
+                    "unique_id": f"kovarson_panda_sw_{key}",
+                    "state_topic": f"{base_topic}/{key}",
+                    "command_topic": f"{base_topic}/cmd/set_{key}",
+                    "payload_on": "ON",
+                    "payload_off": "OFF",
+                    "state_on": "ON",
+                    "state_off": "OFF",
+                    "icon": spec.icon,
+                    "entity_category": "config",
+                    "device": DEVICE_INFO,
+                    **avail_fields,
+                }
+                client.publish(sw_topic, json.dumps(sw_cfg), retain=True)
+            else:
+                client.publish(sw_topic, "", retain=True)
+        else:
+            num_topic = f"{DISCOVERY_PREFIX}/number/kovarson_panda/{key}/config"
+            if allow_service_write:
+                num_min = 0 if (spec.allow_off and spec.unit != "°C") else spec.min_val
+                num_cfg = {
+                    "name": tr["sensors"][key],
+                    "unique_id": f"kovarson_panda_num_{key}",
+                    "state_topic": f"{base_topic}/{key}",
+                    "command_topic": f"{base_topic}/cmd/set_{key}",
+                    "min": num_min,
+                    "max": spec.max_val,
+                    "step": spec.step,
+                    "mode": "box",
+                    "icon": spec.icon,
+                    "entity_category": "config",
+                    "device": DEVICE_INFO,
+                    **avail_fields,
+                }
+                if spec.unit:
+                    num_cfg["unit_of_measurement"] = spec.unit
+                if spec.device_class:
+                    num_cfg["device_class"] = spec.device_class
+                client.publish(num_topic, json.dumps(num_cfg), retain=True)
+            else:
+                client.publish(num_topic, "", retain=True)
 
     enable_water_heater = bool(cfg.get("enable_water_heater", False))
     wh_topic = f"{DISCOVERY_PREFIX}/water_heater/kovarson_panda/tuv/config"
@@ -680,10 +779,12 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
     client.publish(f"{DISCOVERY_PREFIX}/climate/kovarson_panda/kotel/config", json.dumps(climate_cfg), retain=True)
     raw_info = "povolena" if allow_raw_buttons else "zakázána"
     write_info = "povolen" if allow_param_write else "zakázán"
+    svc_write_info = "povolen" if allow_service_write else "zakázán"
     wh_info = "zapnuta" if enable_water_heater else "vypnuta"
     print(
         f"[MQTT] Auto-Discovery konfigurace (jazyk: {lang}, surová tlačítka: {raw_info}, "
-        f"zápis parametrů: {write_info}, bojler water_heater: {wh_info}) odeslána."
+        f"zápis parametrů: {write_info}, zápis servisních parametrů: {svc_write_info}, "
+        f"bojler water_heater: {wh_info}) odeslána."
     )
 
 
@@ -700,6 +801,7 @@ def build_command_dispatcher(
     """Vytvoří sdílený validátor a dispečer příkazů pro MQTT i Ingress Web UI."""
     allow_raw_buttons = bool(cfg.get("allow_raw_buttons", False))
     allow_param_write = bool(cfg.get("allow_parameter_write", False))
+    allow_service_write = bool(cfg.get("allow_service_write", False))
     enable_water_heater = bool(cfg.get("enable_water_heater", False))
     tr = get_translations(lang)
     last_macro_time: dict[str, float] = {}
@@ -783,14 +885,31 @@ def build_command_dispatcher(
         elif action.startswith("set_"):
             param_key = action[4:]
             spec = WRITABLE_PARAMETERS.get(param_key)
-            if spec is None:
-                return 400, f"Neznámý parametr '{param_key}'."
-            if not allow_param_write:
-                msg = f"Příkaz '{action}' zamítnut (allow_parameter_write=false)."
-                print(f"{tag}[SEC] {msg}")
-                _reject_param(param_key)
-                return 403, msg
-            if spec.allow_off and raw_str.upper() in _CMD_OFF_TOKENS:
+            if spec is not None:
+                if not allow_param_write:
+                    msg = f"Příkaz '{action}' zamítnut (allow_parameter_write=false)."
+                    print(f"{tag}[SEC] {msg}")
+                    _reject_param(param_key)
+                    return 403, msg
+            else:
+                spec = SERVICE_WRITABLE_PARAMETERS.get(param_key)
+                if spec is None:
+                    return 400, f"Neznámý nebo jen pro čtení parametr '{param_key}'."
+                if not allow_service_write:
+                    msg = f"Příkaz '{action}' zamítnut (allow_service_write=false)."
+                    print(f"{tag}[SEC] {msg}")
+                    _reject_param(param_key)
+                    return 403, msg
+            if spec.is_bool:
+                up = raw_str.upper()
+                if up in ("ON", "1", "TRUE", "ANO", "YES"):
+                    item = ("set_param", (param_key, 1))
+                elif up in ("OFF", "0", "FALSE", "NE", "NO"):
+                    item = ("set_param", (param_key, 0))
+                else:
+                    _reject_param(param_key)
+                    return 400, f"Neplatná boolean hodnota pro '{param_key}'."
+            elif spec.allow_off and raw_str.upper() in _CMD_OFF_TOKENS:
                 item = ("set_param", (param_key, 0))
             else:
                 try:
@@ -809,7 +928,7 @@ def build_command_dispatcher(
                 else:
                     _reject_param(param_key)
                     return 400, f"Hodnota {val} pro '{param_key}' je mimo rozsah {spec.min_val}..{spec.max_val}."
-        elif action in ("nacist_teploty", "nacist_parametry", "synchronizovat_cas"):
+        elif action in ("nacist_teploty", "nacist_parametry", "nacist_servisni_parametry", "synchronizovat_cas"):
             if payload != "press":
                 return 400, "Neplatný payload (očekáváno PRESS)."
             with debounce_lock:
@@ -836,7 +955,13 @@ def build_command_dispatcher(
             elif action == "preset_mode":
                 msg = f"Požadavek Climate preset_mode: {item[1]}"
             elif item[0] == "set_param":
-                label = "VYP" if (item[1][1] == 0 and WRITABLE_PARAMETERS[item[1][0]].allow_off) else item[1][1]
+                spec_log = get_writable_param_spec(item[1][0])
+                if spec_log is not None and spec_log.is_bool:
+                    label = "ANO" if item[1][1] else "NE"
+                elif spec_log is not None and spec_log.allow_off and item[1][1] == 0:
+                    label = "VYP"
+                else:
+                    label = item[1][1]
                 msg = f"Požadavek zápisu parametru: {item[1][0]} = {label}"
             elif item[0] == "climate_target_temp":
                 msg = f"Požadavek cílové teploty climate: {item[1]} °C"
@@ -1091,6 +1216,7 @@ def main() -> int:
             "version": ADDON_VERSION,
             "allow_raw_buttons": cfg["allow_raw_buttons"],
             "allow_parameter_write": cfg["allow_parameter_write"],
+            "allow_service_write": cfg["allow_service_write"],
             "enable_water_heater": cfg["enable_water_heater"],
             "panel_address": cfg["panel_address"],
             "strict_crc": cfg["strict_crc"],
@@ -1178,6 +1304,7 @@ def main() -> int:
 
     preset_ctrl = PresetModeController()
     param_write_ctrl = ParameterWriteController()
+    service_read_ctrl = ServiceMenuReadController()
     time_sync_ctrl = TimeSyncController()
     suppress_lcd_preview = False
     auto_params_pending = bool(cfg["auto_read_params_on_start"])
@@ -1253,6 +1380,7 @@ def main() -> int:
 
     def publish_param_write_result(param_key: str, final_val: int | None, final_is_off: bool) -> None:
         nonlocal last_numeric_tuv_target
+        spec = get_writable_param_spec(param_key)
         if param_key == "teplota_vypnuti_cerpadla_tuv":
             if final_is_off:
                 send(param_key, tr["off_label"])
@@ -1263,7 +1391,9 @@ def main() -> int:
                 send(param_key, f"{final_val} °C")
                 send("teplota_vypnuti_cerpadla_tuv_num", final_val)
                 send("water_heater_mode", "eco")
-        elif param_key == "teplota_zapnuti_cerpadla_ut":
+        elif spec is not None and spec.is_bool:
+            send(param_key, "ON" if final_val else "OFF")
+        elif spec is not None and spec.allow_off and spec.unit == "°C":
             send(param_key, "None" if final_is_off else final_val)
         elif param_key == "pozadovana_teplota_kotle_ut":
             if final_val is not None:
@@ -1327,6 +1457,8 @@ def main() -> int:
             return "SEND" in preset_ctrl.state or "RELEASE" in preset_ctrl.state
         if nav_state == "PARAM_WRITE":
             return "SEND" in param_write_ctrl.state or "RELEASE" in param_write_ctrl.state
+        if nav_state == "SERVICE_READ":
+            return "SEND" in service_read_ctrl.state or "RELEASE" in service_read_ctrl.state
         if nav_state == "TIME_SYNC":
             return "SEND" in time_sync_ctrl.state or "RELEASE" in time_sync_ctrl.state
         return False
@@ -1416,7 +1548,13 @@ def main() -> int:
                 elif param_write_ctrl.start(param_key, target_val, is_main_screen):
                     print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
                     nav_state = "PARAM_WRITE"
-                    t_lbl = "VYP" if (target_val == 0 and WRITABLE_PARAMETERS[param_key].allow_off) else target_val
+                    spec_d = get_writable_param_spec(param_key)
+                    if spec_d is not None and spec_d.is_bool:
+                        t_lbl = "ANO" if target_val else "NE"
+                    elif spec_d is not None and spec_d.allow_off and target_val == 0:
+                        t_lbl = "VYP"
+                    else:
+                        t_lbl = target_val
                     set_operation("writing_param", detail=f"{param_key}={t_lbl}")
                 else:
                     print(f"[RS485] Zápis parametru: {param_write_ctrl.last_message}")
@@ -1465,6 +1603,16 @@ def main() -> int:
                     nav_state = "PARAMS_SEND_DOWN"
                 else:
                     nav_state = "PARAMS_SEND_HOME_START"
+            elif action == "nacist_servisni_parametry":
+                if last_published.get("alarm") == "ON":
+                    msg = "Načítání servisních parametrů zamítnuto (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    set_operation("idle", last_result=msg)
+                elif service_read_ctrl.start(is_main_screen):
+                    print(f"[RS485] Servisní menu: {service_read_ctrl.last_message}")
+                    suppress_lcd_preview = False
+                    nav_state = "SERVICE_READ"
+                    set_operation("reading_service_params", detail="manual")
             elif action in active_buttons:
                 if action == "zap_vyp":
                     if time.monotonic() < power_cooldown_until:
@@ -1580,6 +1728,7 @@ def main() -> int:
     debug_info = "ZAPNUT" if debug else "vypnut"
     raw_btn_info = "povolena" if cfg["allow_raw_buttons"] else "zakázána"
     write_info = "povolen" if cfg["allow_parameter_write"] else "zakázán"
+    svc_write_info = "povolen" if cfg["allow_service_write"] else "zakázán"
     crc_info = "přísné" if strict_crc else "pasivní (debug)"
     auto_params_info = "zapnuto" if auto_params_pending else "vypnuto"
     time_sync_info = f"práh {auto_time_sync_threshold} min" if auto_time_sync_threshold > 0 else "jen ručně"
@@ -1588,7 +1737,8 @@ def main() -> int:
         f"adresa panelu: {tx_line_id}, CRC-8: {crc_info}, "
         f"auto-načítání teplot: {auto_info}, auto-parametry po startu: {auto_params_info}, "
         f"auto-sync času: {time_sync_info}, "
-        f"surová tlačítka: {raw_btn_info}, zápis parametrů: {write_info}, debug: {debug_info}"
+        f"surová tlačítka: {raw_btn_info}, zápis parametrů: {write_info}, "
+        f"zápis servisních parametrů: {svc_write_info}, debug: {debug_info}"
     )
     set_operation("idle")
     publish_rs485_stats(force=True)
@@ -1719,6 +1869,19 @@ def main() -> int:
                         nav_state = "IDLE"
                         suppress_lcd_preview = False
                         set_operation("idle", last_result=param_write_ctrl.last_message)
+                elif nav_state == "SERVICE_READ":
+                    svc_outcome = service_read_ctrl.tick(
+                        now,
+                        is_main_screen,
+                        stable_snapshot,
+                        on_page=parse_menu_page,
+                    )
+                    if svc_outcome is not None:
+                        if service_read_ctrl.last_message:
+                            print(f"[RS485] Servisní menu: {service_read_ctrl.last_message}")
+                        nav_state = "IDLE"
+                        suppress_lcd_preview = False
+                        set_operation("idle", last_result=service_read_ctrl.last_message)
                 elif nav_state == "TIME_SYNC":
                     sync_outcome = time_sync_ctrl.tick(now, is_main_screen, stable_snapshot, datetime.now(local_tz))
                     if sync_outcome is not None:
@@ -1859,6 +2022,7 @@ def main() -> int:
                 nav_state = "IDLE"
                 preset_ctrl.reset()
                 param_write_ctrl.reset()
+                service_read_ctrl.reset()
                 time_sync_ctrl.reset()
                 suppress_lcd_preview = False
                 button_pressed = False
@@ -2040,7 +2204,23 @@ def main() -> int:
                                         write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
                                         if not is_press and param_write_ctrl.state in (
                                             "HOME_START_WAIT",
+                                            "SERVICE_FIND_WAIT",
+                                            "SERVICE_ENTER_WAIT",
                                             "FIND_WAIT_PAGE",
+                                            "RETURN_WAIT_HOME",
+                                        ):
+                                            prev_snapshot = None
+                                            stable_snapshot = None
+                                elif nav_state == "SERVICE_READ":
+                                    tx_action = service_read_ctrl.next_tx_action(time.monotonic())
+                                    if tx_action is not None:
+                                        btn_name, is_press = tx_action
+                                        write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                        if not is_press and service_read_ctrl.state in (
+                                            "HOME_START_WAIT",
+                                            "FIND_SERVICE_WAIT",
+                                            "ENTER_SERVICE_WAIT",
+                                            "SCAN_WAIT_PAGE",
                                             "RETURN_WAIT_HOME",
                                         ):
                                             prev_snapshot = None
@@ -2069,6 +2249,7 @@ def main() -> int:
                                 nav_state = "IDLE"
                                 preset_ctrl.reset()
                                 param_write_ctrl.reset()
+                                service_read_ctrl.reset()
                                 time_sync_ctrl.reset()
                                 suppress_lcd_preview = False
                                 button_pressed = False

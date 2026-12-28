@@ -10,6 +10,8 @@ DURATION_MIN, DURATION_MAX = 0, 36000
 MULTIPLIER_MIN, MULTIPLIER_MAX = 0, 100
 
 _OFF_VALUES = frozenset({"VYP", "OFF", "WYL", "WYŁ", "AUS", "KI"})
+_BOOL_ON_VALUES = frozenset({"ANO", "YES", "TAK", "JA", "ZAP", "ON", "TRUE", "1"})
+_BOOL_OFF_VALUES = frozenset({"NE", "NO", "NIE", "NEIN", "VYP", "OFF", "FALSE", "0"})
 _DHW_PRIORITY_RE = re.compile(
     r"prior\.?\s*t\.?\s*t?u\.?\s*v\.?|priorit\w*\s+t\.?\s*u\.?\s*v\.?"
     r"|priorytet\s*c\.?\s*w\.?\s*u\.?|prior\.?\s*c\.?\s*w\.?\s*u\.?"
@@ -50,6 +52,8 @@ class ParameterSpec:
     icon: str
     device_class: str | None
     allow_off: bool = False
+    menu: str = "main"      # "main" or "service"
+    is_bool: bool = False   # True for ANO/NE boolean toggles
 
 
 WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
@@ -68,6 +72,26 @@ WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
     "teplota_vypnuti_regulatoru":   ParameterSpec("teplota_vypnuti_regulatoru", 25, 35, 1, "°C", "mdi:power-standby", "temperature"),
 }
 
+# Verified from real v2.22c Service Menu traversal: safety limits (teplota_podavace_alarm,
+# maximalni_teplota) and language (servis_jazyk) are intentionally excluded (read-only).
+SERVICE_WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
+    "teplota_zapnuti_cerpadla_tuv":        ParameterSpec("teplota_zapnuti_cerpadla_tuv", 20, 80, 1, "°C", "mdi:water-boiler", "temperature", allow_off=True, menu="service"),
+    "teplota_zapnuti_cerpadla_podlahovky": ParameterSpec("teplota_zapnuti_cerpadla_podlahovky", 20, 80, 1, "°C", "mdi:heating-coil", "temperature", allow_off=True, menu="service"),
+    "teplota_zapnuti_cerpadla_cirkulace":  ParameterSpec("teplota_zapnuti_cerpadla_cirkulace", 20, 80, 1, "°C", "mdi:pump", "temperature", allow_off=True, menu="service"),
+    "teplota_vypnuti_cerpadla_podlahovky": ParameterSpec("teplota_vypnuti_cerpadla_podlahovky", 20, 80, 1, "°C", "mdi:heating-coil", "temperature", allow_off=True, menu="service"),
+    "teplota_vypnuti_cerpadla_cirkulace":  ParameterSpec("teplota_vypnuti_cerpadla_cirkulace", 20, 80, 1, "°C", "mdi:pump", "temperature", allow_off=True, menu="service"),
+    "doba_uhasinani":                      ParameterSpec("doba_uhasinani", 1, 24, 1, "h", "mdi:fire-off", "duration", allow_off=True, menu="service"),
+    "doba_topeni":                         ParameterSpec("doba_topeni", 1, 24, 1, "h", "mdi:fire", "duration", allow_off=True, menu="service"),
+    "doba_presypavani_paliva":             ParameterSpec("doba_presypavani_paliva", 1, 60, 1, "min", "mdi:transfer-right", "duration", allow_off=True, menu="service"),
+    "priorita_tuv_nastaveni":              ParameterSpec("priorita_tuv_nastaveni", 0, 1, 1, None, "mdi:water-boiler-auto", None, allow_off=False, menu="service", is_bool=True),
+    "cas_vypnuti_cerpadla":                ParameterSpec("cas_vypnuti_cerpadla", 1, 60, 1, "min", "mdi:pump-off", "duration", allow_off=True, menu="service"),
+    "cas_nedostatku_paliva":               ParameterSpec("cas_nedostatku_paliva", 1, 240, 1, "min", "mdi:fuel", "duration", allow_off=True, menu="service"),
+    "maximalni_vykon_ventilatoru":         ParameterSpec("maximalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-up", None, allow_off=False, menu="service"),
+    "minimalni_vykon_ventilatoru":         ParameterSpec("minimalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-down", None, allow_off=False, menu="service"),
+    "hystereze":                           ParameterSpec("hystereze", 1, 15, 1, "°C", "mdi:thermometer-lines", None, allow_off=False, menu="service"),
+    "minimalni_teplota":                   ParameterSpec("minimalni_teplota", 20, 65, 1, "°C", "mdi:thermometer-low", "temperature", allow_off=False, menu="service"),
+}
+
 # Verified from real v2.22c menu traversal order: these 8 parameters are closer via UP from main screen.
 MENU_SEARCH_UP_PARAMS: frozenset[str] = frozenset({
     "pozadovana_teplota_kotle_ut",
@@ -79,6 +103,25 @@ MENU_SEARCH_UP_PARAMS: frozenset[str] = frozenset({
     "doba_mezi_podavanim",
     "nasobek_podavani",
 })
+
+# Items closer via UP from 'Jazyk' in real v2.22c Service Menu traversal order.
+SERVICE_MENU_SEARCH_UP_PARAMS: frozenset[str] = frozenset({
+    "priorita_tuv_nastaveni",
+    "cas_vypnuti_cerpadla",
+    "cas_nedostatku_paliva",
+    "maximalni_vykon_ventilatoru",
+    "minimalni_vykon_ventilatoru",
+    "hystereze",
+    "minimalni_teplota",
+})
+
+
+def get_writable_param_spec(param_key: str) -> ParameterSpec | None:
+    """Return ParameterSpec from WRITABLE_PARAMETERS or SERVICE_WRITABLE_PARAMETERS."""
+    spec = WRITABLE_PARAMETERS.get(param_key)
+    if spec is not None:
+        return spec
+    return SERVICE_WRITABLE_PARAMETERS.get(param_key)
 
 
 def _in_range(value: float | int, low: float | int, high: float | int) -> bool:
@@ -95,7 +138,7 @@ def is_off_param_value(raw_value) -> bool:
 
 def extract_numeric_param_value(param_key: str, raw_value) -> int | None:
     """Extract an integer value for a writable menu parameter (None for OFF/'None')."""
-    if param_key not in WRITABLE_PARAMETERS:
+    if get_writable_param_spec(param_key) is None:
         return None
     if isinstance(raw_value, bool) or raw_value is None:
         return None
@@ -113,8 +156,21 @@ def extract_numeric_param_value(param_key: str, raw_value) -> int | None:
 
 def extract_editable_param_value(param_key: str, raw_value) -> int | None:
     """Extract editable integer value where OFF ('VYP') maps to spec.min_val - 1 for allow_off params."""
-    spec = WRITABLE_PARAMETERS.get(param_key)
+    spec = get_writable_param_spec(param_key)
     if spec is None:
+        return None
+    if spec.is_bool:
+        if isinstance(raw_value, bool):
+            return 1 if raw_value else 0
+        if isinstance(raw_value, (int, float)) and int(round(raw_value)) in (0, 1):
+            return int(round(raw_value))
+        if raw_value is None:
+            return None
+        cleaned = str(raw_value).strip().upper()
+        if cleaned in _BOOL_ON_VALUES:
+            return 1
+        if cleaned in _BOOL_OFF_VALUES:
+            return 0
         return None
     if spec.allow_off:
         if is_off_param_value(raw_value):
@@ -243,13 +299,21 @@ def _is_feed_duration(title: str) -> bool:
 def _is_dhw_pump_stop(title: str) -> bool:
     return (
         ("t.u.v." in title and "vyp" in title)
-        or (("c.w.u." in title or "cwu" in title) and ("wyl" in title or "temp" in title))
+        or (("c.w.u." in title or "cwu" in title) and ("wyl" in title or "temp" in title) and "zalacz" not in title)
         or ("dhw" in title and ("stop" in title or "off" in title or "shut" in title))
         or (("warmwasser" in title or "ww" in title) and "abschalt" in title)
     )
 
 
 def _is_ch_pump_start(title: str) -> bool:
+    if any(
+        x in title
+        for x in (
+            "t.u.v", "tuv", "c.w.u", "cwu", "podl", "cirk", "cyrk",
+            "floor", "circ", "zirk", "boden", "dhw", "warmwasser",
+        )
+    ):
+        return False
     return (
         ("teplot" in title and "zapnut" in title and "cerpadl" in title)
         or ("temp" in title and "zalacz" in title and "pomp" in title)
@@ -285,10 +349,136 @@ def _is_target_boiler_temp(title: str) -> bool:
     )
 
 
+def _is_service_language(title: str) -> bool:
+    return title.strip() in ("jazyk", "jezyk", "language", "sprache")
+
+
+def _is_dhw_pump_start(title: str) -> bool:
+    has_dhw = any(x in title for x in ("t.u.v", "tuv", "c.w.u", "cwu", "dhw", "warmwasser"))
+    has_start = any(x in title for x in ("zapnut", "zalacz", "start", "einschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_dhw and has_start and has_pump
+
+
+def _is_floor_pump_start(title: str) -> bool:
+    has_floor = any(x in title for x in ("podl", "floor", "boden"))
+    has_start = any(x in title for x in ("zapnut", "zalacz", "start", "einschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_floor and has_start and has_pump
+
+
+def _is_circ_pump_start(title: str) -> bool:
+    has_circ = any(x in title for x in ("cirk", "cyrk", "circ", "zirk"))
+    has_start = any(x in title for x in ("zapnut", "zalacz", "start", "einschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_circ and has_start and has_pump
+
+
+def _is_floor_pump_stop(title: str) -> bool:
+    has_floor = any(x in title for x in ("podl", "floor", "boden"))
+    has_stop = any(x in title for x in ("vypnut", "wylacz", "stop", "off", "shut", "abschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_floor and has_stop and has_pump
+
+
+def _is_circ_pump_stop(title: str) -> bool:
+    has_circ = any(x in title for x in ("cirk", "cyrk", "circ", "zirk"))
+    has_stop = any(x in title for x in ("vypnut", "wylacz", "stop", "off", "shut", "abschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_circ and has_stop and has_pump
+
+
+def _is_extinguish_time(title: str) -> bool:
+    return (
+        ("dob" in title and "uhasin" in title)
+        or ("cas" in title and "vyhas" in title)
+        or ("wygasz" in title)
+        or ("extinguish" in title or "burnout" in title)
+        or ("ausbrand" in title or "erlösch" in title or "erlosch" in title)
+    )
+
+
+def _is_heating_time(title: str) -> bool:
+    return (
+        ("dob" in title and "topen" in title)
+        or ("dob" in title and "kuren" in title)
+        or ("czas" in title and ("rozpal" in title or "paleni" in title or "grzani" in title))
+        or ("heat" in title and "time" in title)
+        or ("heiz" in title and "zeit" in title)
+    )
+
+
+def _is_fuel_transfer_time(title: str) -> bool:
+    return (
+        ("presyp" in title)
+        or ("przesyp" in title)
+        or ("transfer" in title and "fuel" in title)
+        or ("umschutt" in title)
+    )
+
+
+def _is_feeder_alarm_temp(title: str) -> bool:
+    has_feeder = any(x in title for x in ("podav", "podajn", "feeder", "schneck"))
+    has_alarm = "alarm" in title or "overheat" in title or "uberhitz" in title
+    has_temp = "teplot" in title or "temp" in title
+    return has_feeder and has_alarm and has_temp
+
+
+def _is_dhw_priority_setting(title: str) -> bool:
+    return bool(_DHW_PRIORITY_RE.search(title))
+
+
+def _is_pump_off_delay(title: str) -> bool:
+    if "teplot" in title or "temp" in title:
+        return False
+    has_time = any(x in title for x in ("cas", "dob", "czas", "time", "delay", "zeit"))
+    has_off = any(x in title for x in ("vypnut", "wylacz", "off", "stop", "abschalt"))
+    has_pump = any(x in title for x in ("cerpadl", "pomp", "pump"))
+    return has_time and has_off and has_pump
+
+
+def _is_fuel_shortage_time(title: str) -> bool:
+    return any(x in title for x in ("nedostat", "brak", "shortage", "lack", "mangel"))
+
+
+def _is_fan_max_power(title: str) -> bool:
+    has_max = any(x in title for x in ("maximaln", "maksymaln", "max.", "max "))
+    has_fan = any(x in title for x in ("ventilat", "wentyl", "fan", "geblas"))
+    has_power = any(x in title for x in ("vykon", "moc", "power", "leistung", "speed", "obrot"))
+    return has_max and has_fan and has_power
+
+
+def _is_fan_min_power(title: str) -> bool:
+    has_min = any(x in title for x in ("minimaln", "min.", "min "))
+    has_fan = any(x in title for x in ("ventilat", "wentyl", "fan", "geblas"))
+    has_power = any(x in title for x in ("vykon", "moc", "power", "leistung", "speed", "obrot"))
+    return has_min and has_fan and has_power
+
+
+def _is_hysteresis(title: str) -> bool:
+    return any(x in title for x in ("hysterez", "histerez", "hysteresis", "hysterese"))
+
+
+def _is_max_boiler_temp(title: str) -> bool:
+    if any(x in title for x in ("podav", "podajn", "alarm", "cerpadl", "t.u.v", "tuv", "pomp", "pump", "feeder")):
+        return False
+    has_max = any(x in title for x in ("maximaln", "maksymaln", "max.", "max "))
+    has_temp = "teplot" in title or "temp" in title
+    return has_max and has_temp
+
+
+def _is_min_boiler_temp(title: str) -> bool:
+    if any(x in title for x in ("podav", "podajn", "alarm", "cerpadl", "t.u.v", "tuv", "pomp", "pump", "feeder")):
+        return False
+    has_min = any(x in title for x in ("minimaln", "min.", "min "))
+    has_temp = "teplot" in title or "temp" in title
+    return has_min and has_temp
+
+
 def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str, object]:
-    """Vyčte hodnoty z 4řádkového snímku menu (CS/SK/PL/EN/DE) včetně stavu VYP."""
+    """Vyčte hodnoty z 4řádkového snímku menu (CS/SK/PL/EN/DE) včetně stavu VYP a servisního menu."""
     l0, l1, l2, l3 = snapshot
-    title = normalize_lcd_text(f"{l0} {l1} {l2}")
+    title = re.sub(r"(?<=[a-z])-\s+", "", normalize_lcd_text(f"{l0} {l1} {l2}"))
     val_str = l3.strip()
     is_off = val_str.upper() in _OFF_VALUES
     result: dict[str, object] = {}
@@ -304,6 +494,17 @@ def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str
         if val_str.lower().startswith("v"):
             fw = f"{val_str} ({l2})" if l2 else val_str
             result["verze_fw"] = fw
+
+    elif _is_service_language(title):
+        if val_str and not re.fullmatch(r"[\d\*\-\s]+", val_str):
+            result["servis_jazyk"] = val_str
+
+    elif _is_feeder_alarm_temp(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["teplota_podavace_alarm"] = val
 
     elif _is_controller_shutoff(title):
         m = re.search(r"(\d+)\s*°C", val_str)
@@ -325,6 +526,20 @@ def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str
             val = int(m.group(1))
             if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
                 result["otacky_ventilatoru"] = val
+
+    elif _is_fan_max_power(title):
+        m = re.fullmatch(r"(\d+)\s*%?", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
+                result["maximalni_vykon_ventilatoru"] = val
+
+    elif _is_fan_min_power(title):
+        m = re.fullmatch(r"(\d+)\s*%?", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, FAN_PCT_MIN, FAN_PCT_MAX):
+                result["minimalni_vykon_ventilatoru"] = val
 
     elif _is_fan_pause(title):
         m = re.search(r"(\d+)\s*min", val_str, re.IGNORECASE)
@@ -368,6 +583,113 @@ def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str
                 if _in_range(val, DURATION_MIN, DURATION_MAX):
                     result["doba_podavani"] = val
 
+    elif _is_extinguish_time(title):
+        if is_off:
+            result["doba_uhasinani"] = 0
+        else:
+            m = re.search(r"(\d+)\s*h\b", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, 0, 100):
+                    result["doba_uhasinani"] = val
+
+    elif _is_heating_time(title):
+        if is_off:
+            result["doba_topeni"] = 0
+        else:
+            m = re.search(r"(\d+)\s*h\b", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, 0, 100):
+                    result["doba_topeni"] = val
+
+    elif _is_fuel_transfer_time(title):
+        if is_off:
+            result["doba_presypavani_paliva"] = 0
+        else:
+            m = re.search(r"(\d+)\s*min\b", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, DURATION_MIN, DURATION_MAX):
+                    result["doba_presypavani_paliva"] = val
+
+    elif _is_pump_off_delay(title):
+        if is_off:
+            result["cas_vypnuti_cerpadla"] = 0
+        else:
+            m = re.search(r"(\d+)\s*min\b", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, DURATION_MIN, DURATION_MAX):
+                    result["cas_vypnuti_cerpadla"] = val
+
+    elif _is_fuel_shortage_time(title):
+        if is_off:
+            result["cas_nedostatku_paliva"] = 0
+        else:
+            m = re.search(r"(\d+)\s*min\b", val_str, re.IGNORECASE)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, DURATION_MIN, DURATION_MAX):
+                    result["cas_nedostatku_paliva"] = val
+
+    elif _is_dhw_priority_setting(title):
+        up = val_str.upper()
+        if up in _BOOL_ON_VALUES:
+            result["priorita_tuv_nastaveni"] = "ON"
+        elif up in _BOOL_OFF_VALUES:
+            result["priorita_tuv_nastaveni"] = "OFF"
+
+    elif _is_dhw_pump_start(title):
+        if is_off:
+            result["teplota_zapnuti_cerpadla_tuv"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_zapnuti_cerpadla_tuv"] = val
+
+    elif _is_floor_pump_start(title):
+        if is_off:
+            result["teplota_zapnuti_cerpadla_podlahovky"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_zapnuti_cerpadla_podlahovky"] = val
+
+    elif _is_circ_pump_start(title):
+        if is_off:
+            result["teplota_zapnuti_cerpadla_cirkulace"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_zapnuti_cerpadla_cirkulace"] = val
+
+    elif _is_floor_pump_stop(title):
+        if is_off:
+            result["teplota_vypnuti_cerpadla_podlahovky"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_vypnuti_cerpadla_podlahovky"] = val
+
+    elif _is_circ_pump_stop(title):
+        if is_off:
+            result["teplota_vypnuti_cerpadla_cirkulace"] = "None"
+        else:
+            m = re.search(r"(\d+)\s*°C", val_str)
+            if m:
+                val = int(m.group(1))
+                if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                    result["teplota_vypnuti_cerpadla_cirkulace"] = val
+
     elif _is_dhw_pump_stop(title):
         if is_off:
             result["teplota_vypnuti_cerpadla_tuv"] = tr["off_label"]
@@ -400,6 +722,27 @@ def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str
             if _in_range(val, CORRECTION_MIN, CORRECTION_MAX):
                 result["nocni_korekce"] = val
 
+    elif _is_hysteresis(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, 0, 30):
+                result["hystereze"] = val
+
+    elif _is_max_boiler_temp(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["maximalni_teplota"] = val
+
+    elif _is_min_boiler_temp(title):
+        m = re.search(r"(\d+)\s*°C", val_str)
+        if m:
+            val = int(m.group(1))
+            if _in_range(val, TARGET_TEMP_MIN, TARGET_TEMP_MAX):
+                result["minimalni_teplota"] = val
+
     elif _is_target_boiler_temp(title):
         m = re.search(r"(\d+)\s*°C", val_str)
         if m:
@@ -413,6 +756,27 @@ def parse_menu_values(snapshot: tuple[str, str, str, str], tr: dict) -> dict[str
 def is_time_setup_page(snapshot: tuple[str, str, str, str]) -> bool:
     """Zjistí, zda je zobrazena obrazovka nastavení času."""
     return _is_time_setup(normalize_lcd_text(" ".join(snapshot[:3])))
+
+
+def is_service_menu_page(snapshot: tuple[str, str, str, str]) -> bool:
+    """Zjistí, zda je zobrazena vstupní obrazovka servisního nastavení."""
+    return _is_service_menu(normalize_lcd_text(" ".join(snapshot[:3])))
+
+
+_PIN_KEYWORD_RE = re.compile(r"\b(?:pin|kod|code|heslo|haslo|pass|password)\b")
+_PIN_MASK_RE = re.compile(r"^[\*\-0]{3,6}$")
+
+
+def is_pin_prompt_page(snapshot: tuple[str, str, str, str]) -> bool:
+    """Zjistí, zda kotel při vstupu do servisního menu požaduje PIN / kód."""
+    title_norm = normalize_lcd_text(" ".join(snapshot[:3]))
+    if _PIN_KEYWORD_RE.search(title_norm):
+        return True
+    if _PIN_MASK_RE.fullmatch(snapshot[3].strip()) and not parse_menu_values(
+        snapshot, {"off_label": "VYP", "day_names": {}}
+    ):
+        return True
+    return False
 
 
 def compute_clock_drift_minutes(boiler_hhmm: str, now_dt) -> int | None:
@@ -607,4 +971,4 @@ def resolve_climate_target_write(
 
 
 # Backwards compatibility re-export (moved to state_machine.py)
-from state_machine import PresetModeController  # noqa: E402, F401
+from state_machine import PresetModeController, ServiceMenuReadController  # noqa: E402, F401

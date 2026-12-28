@@ -1,3 +1,10 @@
+## 1.13.0
+
+- Přidána podpora **čtení servisního menu** (*Servisní nastavení*, `ServiceMenuReadController`): ruční tlačítko **Načíst servisní parametry** (`nacist_servisni_parametry`, neběží automaticky po startu ani v intervalu), pasivní parsování při ručním procházení a **18 diagnostických entit** (`17` senzorů + binární senzor `priorita_tuv_nastaveni`) ve všech 10 jazycích, včetně ochrany proti falešným alarmům na servisních obrazovkách a bezpečného zrušení u firmwarů vyžadujících PIN.
+- Přidán **volitelný zápis servisních parametrů** přes samostatnou opt-in volbu `allow_service_write: false` (oddělenou od `allow_parameter_write`): zpřístupní `14` konfiguračních `number` entit a `1` `switch` entitu (`priorita_tuv_nastaveni`) s LCD ověřením každého kroku, podporou `VYP` a `ANO`/`NE` (vč. automatického otočení směru šipky) a blokací při aktivním alarmu.
+- Bezpečnostní limity **`Teplota podavače – alarm`** (`teplota_podavace_alarm`), **`Maximální teplota`** (`maximalni_teplota`) a **`Jazyk`** (`servis_jazyk`) zůstávají natvrdo **pouze pro čtení** i při zapnutém `allow_service_write`.
+- Doplněno `service_param_specs` do Ingress Web UI snapshot API (`web_ui.py`), rozšířena dokumentace v `DOCS.md` a přidány jednotkové testy pro všechny servisní obrazovky, detekci PINu, čtení i zápis.
+
 ## 1.12.4
 
 - Upraveny barvy stavových LED kontrolek na virtuálním panelu ve webovém rozhraní Ingress (`web_ui.py`) podle skutečného hardwaru: podavač, ventilátor a všechna 4 čerpadla svítí modře, červeně svítí pouze pokojový termostat a alarm.

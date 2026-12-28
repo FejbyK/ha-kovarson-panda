@@ -53,6 +53,9 @@ configuration:
   allow_parameter_write:
     name: Allow writing boiler parameters from HA
     description: Enables target temperature control on the climate entity and 13 configuration number entities with step-by-step LCD verification.
+  allow_service_write:
+    name: Allow writing service menu parameters from HA
+    description: Enables writing 15 service menu parameters (14 number and 1 switch entities). Safety limits (Feeder alarm temperature, Maximum temperature) and Language always remain read-only.
   enable_water_heater:
     name: Create DHW water_heater entity
     description: Enables the native water_heater entity for the DHW sensor and pump. Leave disabled if the DHW sensor input is used for another purpose (e.g. radiator water).

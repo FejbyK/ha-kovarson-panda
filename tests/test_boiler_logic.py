@@ -13,6 +13,8 @@ from boiler_logic import (
     format_lcd_preview,
     is_boiler_heating_state,
     is_boiler_off_state,
+    is_pin_prompt_page,
+    is_service_menu_page,
     parse_menu_values,
     parse_time_field,
     resolve_climate_target_write,
@@ -408,6 +410,58 @@ class TestBoilerLogic(unittest.TestCase):
             eco_corr=-5,
         )
         self.assertEqual((param, val), ("pozadovana_teplota_kotle_ut", 62))
+
+    def test_parse_service_menu_all_18_screens_and_no_main_collision(self):
+        cases = [
+            (("Jazyk", "", "", "cesky"), {"servis_jazyk": "cesky"}),
+            (("Teplota zap-", "nuti t.u.v.", "cerpadla", "VYP"), {"teplota_zapnuti_cerpadla_tuv": "None"}),
+            (("Teplota zap-", "nuti t.u.v.", "cerpadla", "45°C"), {"teplota_zapnuti_cerpadla_tuv": 45}),
+            (("Teplota zap-", "nuti podl.", "cerpadla", "VYP"), {"teplota_zapnuti_cerpadla_podlahovky": "None"}),
+            (("Teplota zap-", "nuti podl.", "cerpadla", "35°C"), {"teplota_zapnuti_cerpadla_podlahovky": 35}),
+            (("Teplota zap-", "nuti cirk.", "cerpadla", "VYP"), {"teplota_zapnuti_cerpadla_cirkulace": "None"}),
+            (("Teplota zap-", "nuti cirk.", "cerpadla", "40°C"), {"teplota_zapnuti_cerpadla_cirkulace": 40}),
+            (("Teplota vyp-", "nuti podl.", "cerpadla", "VYP"), {"teplota_vypnuti_cerpadla_podlahovky": "None"}),
+            (("Teplota vyp-", "nuti podl.", "cerpadla", "30°C"), {"teplota_vypnuti_cerpadla_podlahovky": 30}),
+            (("Teplota vyp-", "nuti cirk.", "cerpadla", "VYP"), {"teplota_vypnuti_cerpadla_cirkulace": "None"}),
+            (("Teplota vyp-", "nuti cirk.", "cerpadla", "32°C"), {"teplota_vypnuti_cerpadla_cirkulace": 32}),
+            (("Doba", "uhasinani", "", "2h"), {"doba_uhasinani": 2}),
+            (("Doba", "uhasinani", "", "VYP"), {"doba_uhasinani": 0}),
+            (("Doba", "topeni", "", "4h"), {"doba_topeni": 4}),
+            (("Doba", "topeni", "", "VYP"), {"doba_topeni": 0}),
+            (("Doba", "presypavani", "paliva", "5min"), {"doba_presypavani_paliva": 5}),
+            (("Doba", "presypavani", "paliva", "VYP"), {"doba_presypavani_paliva": 0}),
+            (("Teplota", "podavace", "- alarm", "70°C"), {"teplota_podavace_alarm": 70}),
+            (("Priorita", "t.u.v.", "", "NE"), {"priorita_tuv_nastaveni": "OFF"}),
+            (("Priorita", "t.u.v.", "", "ANO"), {"priorita_tuv_nastaveni": "ON"}),
+            (("Priorita", "t.u.v.", "", "NO"), {"priorita_tuv_nastaveni": "OFF"}),
+            (("Priorita", "t.u.v.", "", "YES"), {"priorita_tuv_nastaveni": "ON"}),
+            (("Cas", "vypnuti", "cerpadla", "3min"), {"cas_vypnuti_cerpadla": 3}),
+            (("Cas", "nedostatku", "paliva", "90min"), {"cas_nedostatku_paliva": 90}),
+            (("Maximalni", "vykon", "ventilatoru", "45"), {"maximalni_vykon_ventilatoru": 45}),
+            (("Minimalni", "vykon", "ventilatoru", "23"), {"minimalni_vykon_ventilatoru": 23}),
+            (("", "Hystereze", "", "2°C"), {"hystereze": 2}),
+            (("Maximalni", "teplota", "", "80°C"), {"maximalni_teplota": 80}),
+            (("Minimalni", "teplota", "", "40°C"), {"minimalni_teplota": 40}),
+            # Main-menu pump screens must not collide with service-menu pump matchers
+            (("Teplota", "zapnuti", "cerpadla u.t", "35°C"), {"teplota_zapnuti_cerpadla_ut": 35}),
+            (("Teplota vyp-", "nuti cer-", "padla t.u.v.", "VYP"), {"teplota_vypnuti_cerpadla_tuv": "VYP"}),
+            (("Temp.", "zalaczenia", "pompy C.W.U.", "42°C"), {"teplota_zapnuti_cerpadla_tuv": 42}),
+        ]
+        for snap, expected in cases:
+            with self.subTest(snap=snap):
+                self.assertEqual(parse_menu_values(snap, self.tr_cs), expected)
+
+    def test_is_service_menu_page_and_pin_prompt_page(self):
+        self.assertTrue(is_service_menu_page(("Servisni", "nastaveni", "12-11-2015", "v2.22c")))
+        self.assertTrue(is_service_menu_page(("Service", "settings", "", "v2.22c")))
+        self.assertFalse(is_service_menu_page(("Jazyk", "", "", "cesky")))
+
+        self.assertTrue(is_pin_prompt_page(("Zadejte", "kod", "", "0000")))
+        self.assertTrue(is_pin_prompt_page(("Enter", "PIN", "", "****")))
+        self.assertTrue(is_pin_prompt_page(("Haslo", "", "", "----")))
+        self.assertTrue(is_pin_prompt_page(("", "", "", "0000")))
+        self.assertFalse(is_pin_prompt_page(("Jazyk", "", "", "cesky")))
+        self.assertFalse(is_pin_prompt_page(("Maximalni", "vykon", "ventilatoru", "45")))
 
 
 if __name__ == "__main__":
