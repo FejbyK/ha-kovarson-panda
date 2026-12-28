@@ -268,7 +268,6 @@ class TestI18nAndDiscovery(unittest.TestCase):
             json.dump(
                 {
                     "panel_address": 3,
-                    "strict_crc": True,
                     "allow_parameter_write": True,
                     "auto_read_params_on_start": False,
                 },
@@ -283,6 +282,14 @@ class TestI18nAndDiscovery(unittest.TestCase):
             self.assertFalse(cfg["auto_read_params_on_start"])
         finally:
             os.unlink(ok_path)
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"strict_crc": False}, tf)
+            off_path = tf.name
+        try:
+            self.assertFalse(panda_mqtt.load_config(off_path)["strict_crc"])
+        finally:
+            os.unlink(off_path)
 
         for bad_addr in (0, 4):
             with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:

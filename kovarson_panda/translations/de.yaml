@@ -46,7 +46,7 @@ configuration:
     description: Adresse des emulierten Fernbedienfelds am RS485-Bus (Standard 2; darf keinem physischen Bedienfeld entsprechen).
   strict_crc:
     name: Strikte CRC-8-Prüfung eingehender Frames
-    description: Verwirft beschädigte eingehende RS485-Frames anhand von CRC-8. Erst aktivieren, nachdem [DEBUG][CRC] ok=True im Debug-Log bestätigt wurde.
+    description: Verwirft beschädigte eingehende RS485-Frames anhand von CRC-8 (standardmäßig aktiviert). Nur deaktivieren (false), wenn eine andere Firmware-Revision ein anderes CRC nutzt.
   allow_raw_buttons:
     name: Direkte Bedienfeld-Tasten des Kessels freigeben
     description: Stellt alle 6 physischen Bedienfeldtasten (inkl. ENTER, Pfeile und Ein/Aus) in Home Assistant bereit. Im Normalbetrieb deaktiviert lassen.

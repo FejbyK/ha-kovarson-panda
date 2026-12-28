@@ -46,7 +46,7 @@ configuration:
     description: Adres emulowanego panelu zdalnego na magistrali RS485 (domyślnie 2; nie może kolidować z fizycznym panelem).
   strict_crc:
     name: Ścisła kontrola CRC-8 ramek przychodzących
-    description: Odrzuca uszkodzone ramki RS485 na podstawie CRC-8. Włącz dopiero po sprawdzeniu [DEBUG][CRC] ok=True w logach debugowania.
+    description: Odrzuca uszkodzone ramki RS485 na podstawie CRC-8 (domyślnie włączone). Wyłącz (false) tylko jeśli inna wersja firmware używa innego CRC.
   allow_raw_buttons:
     name: Udostępnij bezpośrednie przyciski panelu kotła
     description: Udostępnia w Home Assistant wszystkie 6 fizycznych przycisków panelu (w tym ENTER, strzałki i włącznik). Zaleca się pozostawić wyłączone.

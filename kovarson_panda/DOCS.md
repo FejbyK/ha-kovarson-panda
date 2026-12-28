@@ -64,8 +64,8 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   Ingress proxy (`172.30.32.2` / `localhost`).
 - **Adresa virtuálního panelu (`panel_address`) a kontrola CRC-8 (`strict_crc`)**: Výchozí adresa `2` emuluje 3.
   panel na sběrnici RS485; pokud ji už obsazuje fyzický panel, změňte `panel_address` na `1` nebo `3`. Volba
-  `strict_crc: false` (výchozí) pouze diagnosticky loguje CRC-8 příchozích rámců v `debug` režimu (`[DEBUG][CRC]`);
-  `strict_crc: true` zapínejte až poté, co v logu uvidíte `ok=True` pro všechny typy řádků (`0`–`4`).
+  `strict_crc: true` (výchozí) zahazuje poškozené příchozí rámce RS485 podle ověřeného CRC-8 a při 50 po sobě jdoucích
+  chybách vypíše varování do logu; `strict_crc: false` zůstává jako záloha pro případ jiné revize firmware s odlišným CRC.
 - **Synchronizace času kotle (`auto_time_sync_threshold_minutes`)**: Senzor `odchylka_casu_kotle` porovnává čas kotle
   s lokálním časovým pásmem Home Assistantu. Při odchylce větší nebo rovné nastavenému prahu (výchozí `2` min,
   `0` = vypnuto) provede doplněk šetrnou automatickou synchronizaci (potvrzení po 65 s, bezpečné okno minuty, cooldown

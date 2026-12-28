@@ -46,7 +46,7 @@ configuration:
     description: Adresse du panneau déporté émulé sur le bus RS485 (par défaut 2 ; ne doit pas entrer en conflit avec un panneau physique).
   strict_crc:
     name: Vérification stricte CRC-8 des trames entrantes
-    description: Ignore les trames RS485 corrompues selon le CRC-8. Activer uniquement après avoir vérifié [DEBUG][CRC] ok=True dans le journal de débogage.
+    description: Ignore les trames RS485 corrompues selon le CRC-8 (activé par défaut). Désactiver (false) uniquement si une autre révision du firmware utilise un CRC différent.
   allow_raw_buttons:
     name: Exposer les boutons physiques du panneau de la chaudière
     description: Expose dans Home Assistant les 6 boutons physiques du panneau (dont ENTER, flèches et marche/arrêt). Laisser désactivé si inutile.

@@ -153,7 +153,7 @@ Alarmy a poruchy čidel se detekují z textu LCD displeje napříč všemi obraz
 | Automatický / ruční jazyk entit (10 jazyků)  |  ✅  | Automatická detekce z Home Assistantu (`language: auto`) nebo ruční volba (`cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`) při zachování stejných `unique_id` i MQTT topiců |
 | Živý náhled LCD displeje v HA                |  ✅  | Publikuje aktuální 4 řádky displeje do entity `lcd_displej` (JSON atributy `line_1..line_4`, `screen`, `is_main_screen`, `edit_mode`); na pozadí během auto-refresh se nepřepisuje |
 | Nastavitelná adresa virtuálního displeje     |  ✅  | Volba adresy panelu (`panel_address`: `1`, `2` nebo `3`) v `config.yaml` s výpočtem paketů přes CRC-8 (`poly=0xD5`, reflected `0xAB`) |
-| Kontrola CRC-8 příchozích RS485 rámců        |  ✅  | Pasivní diagnostika `[DEBUG][CRC]` i volitelné přísné zahazování poškozených rámců (`strict_crc: true`)                              |
+| Kontrola CRC-8 příchozích RS485 rámců        |  ✅  | Přísné zahazování poškozených rámců zapnuto ve výchozím nastavení (`strict_crc: true`) + diagnostika `[DEBUG][CRC]` a záloha `strict_crc: false` |
 | Nízká latence USB-RS485 (`1 ms`) a pojistky editace | ✅ | Automatické nastavení FTDI `latency_timer=1ms`, přesný `1×` stisk + `2× btn_idle` uvolnění a bezpečnostní `edit_mode` pojistky (okamžité zrušení přes `zpet` bez uložení) |
 | Automatické načtení parametrů po startu      |  ✅  | Jednorázové spuštění cca 35 s po startu (`auto_read_params_on_start: true`)                                                           |
 | Vícejazyčný parser displeje kotle            |  ✅  | Podpora menu, dnů, stavů, priority TUV a alarmů v `cs`, `sk`, `pl`, `en` a `de`                                                       |

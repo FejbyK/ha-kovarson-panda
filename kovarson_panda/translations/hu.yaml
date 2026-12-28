@@ -46,7 +46,7 @@ configuration:
     description: Az emulált távvezérlő panel címe az RS485 buszon (alapértelmezett 2; nem ütközhet fizikai panellel).
   strict_crc:
     name: Szigorú CRC-8 ellenőrzés a bejövő kereteken
-    description: Eldobja a sérült bejövő RS485 kereteket CRC-8 alapján. Csak akkor kapcsold be, ha a debug naplóban a [DEBUG][CRC] ok=True igazolt.
+    description: Eldobja a sérült bejövő RS485 kereteket CRC-8 alapján (alapértelmezetten bekapcsolva). Csak akkor kapcsold ki (false), ha egy másik firmware-verzió eltérő CRC-t használ.
   allow_raw_buttons:
     name: Kazán kezelőpanel közvetlen gombjainak engedélyezése
     description: Elérhetővé teszi mind a 6 fizikai kezelőpanel-gombot (ENTER, nyilak, ki/bekapcsoló) a Home Assistantban. Normál használathoz hagyd kikapcsolva.

@@ -46,7 +46,7 @@ configuration:
     description: Address of the emulated remote display panel on the RS485 bus (default 2; must not collide with a physical panel).
   strict_crc:
     name: Strict CRC-8 check for incoming frames
-    description: Drops corrupted incoming RS485 frames based on CRC-8. Enable only after verifying [DEBUG][CRC] ok=True in the debug log.
+    description: Drops corrupted incoming RS485 frames based on CRC-8 (enabled by default). Disable (false) only if another firmware revision uses a different CRC.
   allow_raw_buttons:
     name: Expose raw boiler panel buttons
     description: Exposes all 6 physical panel buttons (including ENTER, arrows, and power toggle) in Home Assistant. Keep disabled unless needed.

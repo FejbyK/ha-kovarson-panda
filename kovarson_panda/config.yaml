@@ -36,7 +36,7 @@ options:
   auto_read_params_on_start: true
   auto_time_sync_threshold_minutes: 2
   panel_address: 2
-  strict_crc: false
+  strict_crc: true
   allow_raw_buttons: false
   allow_parameter_write: false
   allow_service_write: false

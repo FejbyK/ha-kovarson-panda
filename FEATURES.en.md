@@ -154,7 +154,7 @@ Alarms and sensor faults are detected from LCD text across all screens (with gua
 | Automatic / manual entity language (10 languages) |   ✅   | Auto-detects language from Home Assistant (`language: auto`) or lets you force `cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`, keeping identical `unique_id`s and MQTT topics |
 | Live LCD screen preview in HA                     |   ✅   | Publishes the current 4 LCD display lines to `lcd_displej` (JSON attributes `line_1..line_4`, `screen`, `is_main_screen`, `edit_mode`); suppressed during background auto-refresh |
 | Configurable virtual display address              |   ✅   | Select panel address (`panel_address`: `1`, `2`, or `3`) in `config.yaml` with CRC-8 packet generation (`poly=0xD5`, reflected `0xAB`) |
-| Incoming RS485 CRC-8 filtering                    |   ✅   | Passive `[DEBUG][CRC]` diagnostics plus optional strict frame dropping (`strict_crc: true`)                                             |
+| Incoming RS485 CRC-8 filtering                    |   ✅   | Strict frame dropping enabled by default (`strict_crc: true`) plus `[DEBUG][CRC]` diagnostics and `strict_crc: false` fallback |
 | Low-latency USB-RS485 (`1 ms`) & edit safety locks |  ✅   | Automatic FTDI `latency_timer=1ms`, single press + `2× btn_idle` release, and `edit_mode` safety abort guards (immediate `zpet` without saving) |
 | Automatic parameter readout on startup            |   ✅   | Runs once ~35 s after startup (`auto_read_params_on_start: true`)                                                                       |
 | Multilingual boiler display parser                |   ✅   | Supports menus, day codes, states, DHW priority, and alarms in `cs`, `sk`, `pl`, `en`, and `de`                                         |

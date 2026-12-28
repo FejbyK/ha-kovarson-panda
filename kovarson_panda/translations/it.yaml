@@ -46,7 +46,7 @@ configuration:
     description: Indirizzo del pannello remoto emulato sul bus RS485 (predefinito 2; non deve coincidere con un pannello fisico).
   strict_crc:
     name: Controllo CRC-8 rigoroso dei frame in ingresso
-    description: Scarta i frame RS485 corrotti in base al CRC-8. Attivare solo dopo aver verificato [DEBUG][CRC] ok=True nel log di debug.
+    description: Scarta i frame RS485 corrotti in base al CRC-8 (attivo per impostazione predefinita). Disattivare (false) solo se un'altra revisione firmware usa un CRC diverso.
   allow_raw_buttons:
     name: Esponi pulsanti fisici del pannello caldaia
     description: Rende disponibili in Home Assistant tutti i 6 pulsanti fisici del pannello (inclusi ENTER, frecce e accensione). Lascia disattivato se non necessario.

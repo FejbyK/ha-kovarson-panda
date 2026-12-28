@@ -52,7 +52,7 @@ class WebUIState:
             "serial_reconnects": 0,
             "tx_packets_sent": 0,
             "tx_stale_skips": 0,
-            "strict_crc": False,
+            "strict_crc": True,
             "connection": "",
         }
         self.config_info: dict = dict(config_info or {})

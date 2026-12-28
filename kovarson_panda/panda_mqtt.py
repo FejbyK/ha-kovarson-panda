@@ -356,7 +356,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
     if not (1 <= panel_address <= 3):
         raise ValueError(f"Neplatná hodnota panel_address ({panel_address}): očekáván rozsah 1..3.")
 
-    strict_crc = bool(opts.get("strict_crc", False))
+    strict_crc = bool(opts.get("strict_crc", True))
     allow_raw_buttons = bool(opts.get("allow_raw_buttons", False))
     allow_parameter_write = bool(opts.get("allow_parameter_write", False))
     allow_service_write = bool(opts.get("allow_service_write", False))
@@ -1456,6 +1456,8 @@ def main() -> int:
     btn_idle, active_buttons = build_button_packets(cfg["panel_address"])
     tx_line_id = cfg["panel_address"]
     strict_crc = cfg["strict_crc"]
+    strict_crc_consecutive_drops = 0
+    strict_crc_warned = False
     rs485_diag = Rs485Diagnostics(window_size=200)
 
     buf = bytearray()
@@ -2068,6 +2070,7 @@ def main() -> int:
                     ser = open_serial_connection(cfg)
                     serial_retry_delay = 2.0
                     tx_stale_skip_streak = 0
+                    strict_crc_consecutive_drops = 0
                     buf.clear()
                     stable_filter.reset()
                     print(f"[RS485] Spojení {conn_label} otevřeno.")
@@ -2464,6 +2467,13 @@ def main() -> int:
                         rs485_diag.record_frame(crc_ok)
                         crc_checked = True
                         if not crc_ok:
+                            strict_crc_consecutive_drops += 1
+                            if strict_crc_consecutive_drops >= 50 and not strict_crc_warned:
+                                strict_crc_warned = True
+                                print(
+                                    "[RS485] Varování: 50 po sobě jdoucích rámců neprošlo kontrolou CRC-8. "
+                                    "Pokud se doplněk nepřipojí (jiná revize firmware), zkuste nastavit strict_crc: false."
+                                )
                             web_state.append_diag(
                                 "CRC",
                                 f"line={line_id} rx=0x{frame[17]:02x} calc_full=0x{calc_full:02x} calc_no_sync=0x{calc_no_sync:02x}",
@@ -2486,6 +2496,7 @@ def main() -> int:
                         rs485_diag.record_frame(crc_ok)
 
                 if accepted:
+                    strict_crc_consecutive_drops = 0
                     last_valid_frame_at = time.monotonic()
                     post_tx_logs: list[str] = []
                     post_tx_op: tuple[str, str] | None = None

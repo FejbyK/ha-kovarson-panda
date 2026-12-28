@@ -46,7 +46,7 @@ configuration:
     description: Adresa emulovaného dálkového panelu na sběrnici RS485 (výchozí 2; nesmí kolidovat s fyzickým panelem).
   strict_crc:
     name: Přísná kontrola CRC-8 příchozích rámců
-    description: Zahazuje poškozené příchozí rámce RS485 podle CRC-8. Zapněte až po ověření v debug logu ([DEBUG][CRC] ok=True).
+    description: Zahazuje poškozené příchozí rámce RS485 podle CRC-8 (výchozí zapnuto). Vypněte (false) pouze pokud jiná revize firmware používá odlišné CRC.
   allow_raw_buttons:
     name: Povolit přímá tlačítka panelu kotle
     description: Zpřístupní v Home Assistantu všech 6 fyzických tlačítek panelu (včetně ENTER, šipek a vypínače). Pro běžný provoz nechte vypnuto.
