@@ -58,18 +58,20 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   je ve výchozím nastavení vypnutá (`false`), aby nepřidávala nežádoucí entitu uživatelům, kteří vstup TUV používají
   jinak (např. na měření teploty vody v radiátorech). V `tuv_sensor_name` lze navíc zadat vlastní zobrazovaný název
   entity `teplota_tuv` bez změny jejího `unique_id`.
-- **Webové rozhraní (Home Assistant Ingress, `enable_web_ui`)**: Výchozí `true`. Nabízí živý virtuální panel kotle
-  (4řádkový LCD, 8 LED, bezpečné akce i podmíněná tlačítka a parametry) a záložku **Diagnostika RS485** s kvalitou
-  CRC-8, tlačítkem **Kopírovat LCD log** a exportem JSON. Server při běhu pod HA Supervisor přijímá spojení pouze z
-  Ingress proxy (`172.30.32.2` / `localhost`).
+- **Webové rozhraní (Home Assistant Ingress, `enable_web_ui`)**: Výchozí `true`. Vykresluje fotorealistický živý čelní
+  panel jednotky Kovarson Panda (podsvícený 4řádkový LCD s barvami normální/edit/alarm, červený 7segmentový teploměr
+  `°C`, 6 modrých + 2 červené stavové LED s ikonami a 6 klikacích tlačítek vč. ikon ručního ovládání), nabízí odkaz
+  **`CARD`** (`/api/card.js`) ke stažení nativní Lovelace karty a stavový endpoint `/api/snapshot`. Server při běhu pod
+  HA Supervisor přijímá spojení pouze z Ingress proxy (`172.30.32.2` / `localhost`).
 - **Adresa virtuálního panelu (`panel_address`) a kontrola CRC-8 (`strict_crc`)**: Výchozí adresa `2` emuluje 3.
   panel na sběrnici RS485; pokud ji už obsazuje fyzický panel, změňte `panel_address` na `1` nebo `3`. Volba
   `strict_crc: true` (výchozí) zahazuje poškozené příchozí rámce RS485 podle ověřeného CRC-8 a při 50 po sobě jdoucích
   chybách vypíše varování do logu; `strict_crc: false` zůstává jako záloha pro případ jiné revize firmware s odlišným CRC.
 - **Synchronizace času kotle (`auto_time_sync_threshold_minutes`)**: Senzor `odchylka_casu_kotle` porovnává čas kotle
   s lokálním časovým pásmem Home Assistantu. Při odchylce větší nebo rovné nastavenému prahu (výchozí `2` min,
-  `0` = vypnuto) provede doplněk šetrnou automatickou synchronizaci (potvrzení po 65 s, bezpečné okno minuty, cooldown
-  6 hodin). Kdykoliv lze také použít tlačítko `synchronizovat_cas` (*Synchronizovat čas kotle*).
+  `0` = vypnuto) provede doplněk šetrnou automatickou synchronizaci s uložením přesně na hranici `:00` (potvrzení po
+  65 s, stav **Čekání na :00** / `waiting_time_sync`, cooldown 6 hodin, deduplikace opakovaných kliknutí). Kdykoliv lze
+  také použít tlačítko `synchronizovat_cas` (*Synchronizovat čas kotle*).
 - **Izolace MQTT přístupu (ACL)**: Vytvořte pro doplněk vyhrazeného MQTT uživatele a v konfiguraci Mosquitto omezte
   ostatním IoT zařízením oprávnění zapisovat do příkazového topicu `<base_topic>/cmd/#`.
 - **Šifrované MQTT (TLS)**: Při připojení k brokeru mimo lokální `core-mosquitto` vždy zapněte `mqtt_tls: true` (nebo
@@ -80,8 +82,9 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   Bezprostředně po startu doplněk odstraní `SUPERVISOR_TOKEN` z prostředí procesu a trvale sníží svá oprávnění na
   neprivilegovaného uživatele `appuser`.
 - **Ochrana proti retainovaným příkazům a rušení**: Doplněk ignoruje retainované zprávy na `<base_topic>/cmd/+`,
-  vyžaduje přesný payload (`PRESS`, resp. `heat`/`off`), aplikuje ochrannou prodlevu vypínače a publikuje hodnoty z
-  RS485 až po shodném potvrzení ve dvou po sobě jdoucích rámcích a kontrole fyzikálních mezí.
+  vyžaduje přesný payload (`PRESS`, resp. `heat`/`off`), aplikuje `5 s` ochrannou prodlevu vypínače (mimo aktivní ruční
+  režim, aby šel podavač okamžitě zastavit) a publikuje hodnoty z RS485 až po shodném potvrzení ve dvou po sobě
+  jdoucích rámcích a kontrole fyzikálních mezí.
 - **Dostupnost (LWT)**: Pokud doplněk spadne, odpojí se převodník nebo po dobu 60 s nepřijde žádný platný rámec z kotle,
   přepne se `<base_topic>/availability` na `offline`, takže v Home Assistantu nezůstanou zastaralé teploty prezentovány
   jako aktuální.

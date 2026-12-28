@@ -4,8 +4,9 @@
 
 # Kovarson Panda pro Home Assistant
 
-**RS485 → MQTT most pro kotel Kovarson Panda – živé teploty, stavy komponent, dálkové ovládání tlačítek, automatické
-čtení parametrů z menu a entita Climate s MQTT Auto-Discovery.**
+**RS485 → MQTT most pro kotel Kovarson Panda – živé teploty, stavy komponent, čtení i zápis hlavního a servisního menu,
+ruční ovládání, přesná synchronizace času, fotorealistický virtuální panel (Ingress Web UI i Lovelace karta) a entita
+Climate s MQTT Auto-Discovery.**
 
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/addons/)
 [![Verze](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FFejbyK%2Fha-kovarson-panda%2Fmain%2Fkovarson_panda%2Fconfig.yaml&query=%24.version&prefix=v&label=Verze&style=for-the-badge&labelColor=1F1F1F&color=DF0023)](kovarson_panda/config.yaml)
@@ -25,31 +26,31 @@
   <tr>
     <td width="50%" valign="top">
       <strong>Živé teploty a stavy komponent</strong><br />
-      Nepřetržitě čte ze sběrnice <strong>RS485</strong> (USB převodník i síťový TCP/RFC2217 bridge) aktuální i zadanou teplotu kotle, pracovní režim, stav kotle a indikaci běhu čerpadel, ventilátoru i podavače paliva.
+      Nepřetržitě čte ze sběrnice <strong>RS485</strong> (USB převodník i síťový TCP/RFC2217 bridge) s výchozí přísnou kontrolou <strong>CRC-8</strong> (<code>strict_crc: true</code>) aktuální i zadanou teplotu kotle, pracovní režim, stav kotle, alarmy a všech 8 stavových LED.
     </td>
     <td width="50%" valign="top">
       <strong>Automatické načítání dalších teplot</strong><br />
-      V nastavitelném intervalu samo krátce zobrazí přehled a načte teplotu <strong>TUV</strong>, <strong>podavače</strong>, <strong>cirkulace</strong> a <strong>podlahovky</strong> – s pojistkou proti rušení ruční práce v menu.
+      V nastavitelném intervalu samo krátce zobrazí přehled a načte teplotu <strong>TUV</strong>, <strong>podavače</strong>, <strong>cirkulace</strong> a <strong>podlahovky</strong> – s pojistkou proti rušení ruční práce v menu i ručního režimu.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Čtení parametrů uživatelského menu</strong><br />
-      Jedním tlačítkem projde nabídku kotle a vyčte otáčky ventilátoru, časy podávání, korekce, prahy čerpadel, den v týdnu i verzi firmware.
+      <strong>Hlavní i servisní menu (čtení i zápis)</strong><br />
+      Čte i volitelně zapisuje všech <strong>13 položek hlavního menu</strong> (<code>11 number + 2 select</code> s <code>VYP</code>) a čte všech <strong>18 položek servisního menu</strong> (<code>nacist_servisni_parametry</code>; zápis 15 provozních položek přes <code>allow_service_write</code>, 3 bezpečnostní/jazykové položky 🔒 jen pro čtení).
     </td>
     <td width="50%" valign="top">
-      <strong>Dálkové ovládání jako 3. displej</strong><br />
-      Emuluje 3. virtuální ovládací panel (adresa <code>02</code>) a umožňuje stisk všech 6 tlačítek (včetně vypínače a přepínání režimů) bez konfliktu se stávajícím panelem.
+      <strong>Dálkové a ruční ovládání + virtuální panel</strong><br />
+      Emuluje virtuální panel (adresa <code>1–3</code>, automatická nízká latence FTDI <code>1 ms</code>), nabízí opt-in <strong>ruční ovládání</strong> (<code>allow_manual_control</code>: podavač, ventilátor + otáčky %, čerpadlo ÚT) a fotorealistické <strong>Ingress Web UI</strong> i nativní <strong>Lovelace kartu</strong>.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <strong>Entita Climate a MQTT Auto-Discovery</strong><br />
-      Po připojení k brokeru automaticky zaregistruje celé zařízení <strong>Kovarson Panda</strong> včetně termostatu (<code>climate</code>) pro zapínání/vypínání kotle a přehled stavu topení.
+      <strong>Climate, synchronizace času a 10 jazyků</strong><br />
+      Entita <code>climate</code> s chytrou prací s korekcemi v režimech <code>D/N</code>, <code>EKO</code> a <code>KAL</code>, přímým výběrem <code>preset_mode</code>, přesnou synchronizací času na <code>:00</code> (stav <em>Čekání na :00</em>), volitelným <code>water_heater</code> / <code>tuv_sensor_name</code> a překlady v 10 jazycích.
     </td>
     <td width="50%" valign="top">
-      <strong>Lehký provoz a podpora architektur</strong><br />
-      Běží jako samostatný Alpine kontejner pro <code>amd64</code>, <code>aarch64</code>, <code>armv7</code> i <code>i386</code>, podporuje <strong>TLS</strong> na portu <code>8883</code> a čistí zastaralé entity.
+      <strong>Lehký provoz, zabezpečení a Blueprinty</strong><br />
+      Samostatný Alpine kontejner pro <code>amd64</code>, <code>aarch64</code>, <code>armv7</code> i <code>i386</code>, podpora <strong>TLS</strong> na portu <code>8883</code>, připravené Blueprinty automatizací a automatické mazání zastaralých entit.
     </td>
   </tr>
 </table>
@@ -216,14 +217,16 @@ Parametry se nastavují v rozhraní Home Assistantu v záložce **Konfigurace** 
 | `base_topic`           | `"kovarson_panda"` | Kořenový MQTT topic pro publikování stavů i příjem příkazů *(pouze znaky `A-Z`, `a-z`, `0-9`, `_`, `-`, `/`)*                                                                    |
 | `auto_refresh_minutes` | `5`                | Interval automatického načítání doplňkových teplot v minutách *(`0` = vypnuto; první běh 15 s po startu)*                                                                        |
 | `auto_read_params_on_start` | `true`        | Jednorázově projde menu kotle cca 35 s po startu a načte všechny parametry *(na hlavní obrazovce a bez alarmu)*                                                                  |
-| `auto_time_sync_threshold_minutes` | `2`   | Práh odchylky času kotle v minutách pro automatickou synchronizaci *(`0` = vypnuto, jen ruční tlačítko; max. 1× za 6 h)*                                                         |
+| `auto_time_sync_threshold_minutes` | `2`   | Práh odchylky času kotle v minutách pro automatickou synchronizaci s přesným uložením na `:00` a stavem *Čekání na :00* *(`0` = vypnuto, jen ruční tlačítko; max. 1× za 6 h)* |
 | `panel_address`        | `2`                | Adresa emulovaného virtuálního panelu na sběrnici RS485 *(`1`–`3`; nesmí kolidovat s fyzickým panelem)*                                                                          |
 | `strict_crc`           | `true`             | Přísná kontrola CRC-8 příchozích rámců *(vypněte na `false` jen pokud jiná revize firmware používá odlišné CRC)*                                                                    |
 | `allow_raw_buttons`    | `false`            | Zpřístupní všech 6 přímých tlačítek fyzického panelu (`enter`, šipky, `zap_vyp`, …); výchozí `false` ponechává bezpečné čtení a entitu `climate`                                 |
-| `allow_parameter_write` | `false`           | Zpřístupní zápis `Tzad` v entitě `climate` (`35–90 °C`) a 13 konfiguračních `number` entit (vč. stavu `VYP`) s ověřením každého kroku na LCD *(blokováno při alarmu)*            |
+| `allow_parameter_write` | `false`           | Zpřístupní zápis `Tzad` v entitě `climate` (`35–90 °C`, chytrá práce s korekcemi v `D/N`, `EKO`, `KAL`), `11` `number` entit a `2` `select` entity (`VYP / °C`) s ověřením na LCD *(blokováno při alarmu)* |
+| `allow_service_write`  | `false`            | Zpřístupní zápis 15 položek servisního menu (`9` `number`, `5` `select` s `VYP / 20–80 °C`, `1` `switch` `priorita_tuv_nastaveni`); `teplota_podavace_alarm`, `maximalni_teplota` a `servis_jazyk` zůstávají vždy jen pro čtení |
+| `allow_manual_control` | `false`            | Zpřístupní 5 entit pro **ruční ovládání** (`rucni_ovladani`, `rucni_podavac`, `rucni_ventilator`, `rucni_cerpadlo`, `rucni_otacky_ventilatoru`) s `availability` zámky a blokací při alarmu |
 | `enable_water_heater`  | `false`            | Zapne volitelnou nativní entitu `water_heater` pro čidlo a čerpadlo TUV *(nechte `false`, pokud vstup TUV využíváte jinak, např. na radiátory)*                                  |
 | `tuv_sensor_name`      | `""`               | Volitelný vlastní název entity `teplota_tuv` *(např. `Teplota radiátorů`; prázdné = výchozí název bez změny `unique_id`)*                                                        |
-| `enable_web_ui`        | `true`             | Zapne vestavěné webové rozhraní v postranním panelu HA (**Ingress**) – živý virtuální panel kotle a diagnostika RS485                                                            |
+| `enable_web_ui`        | `true`             | Zapne vestavěné webové rozhraní v postranním panelu HA (**Ingress**) – fotorealistický živý čelní panel kotle včetně odkazu `CARD` ke stažení Lovelace karty                     |
 | `language`             | `"auto"`           | Jazyk názvů entit: `auto` *(zjistí jazyk z Home Assistantu; podporováno 10 jazyků: `cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`, ostatní → `en`)* nebo ruční volba |
 | `debug`                | `false`            | Podrobné ladicí logování průchodu stránek menu do logu doplňku                                                                                                                   |
 
@@ -249,43 +252,46 @@ proto **projeví na všech připojených displejích** (na kotli i na dálkovýc
 
 | Entita / Topic                       | Režimy a akce                                   | Popis                                                                                                                                                                    |
 |--------------------------------------|-------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Kotel** (`kovarson_panda_climate`) | `off` / `heat`, akce `heating` / `idle` / `off` | Přehled aktuální teploty kotle, zapnutí/vypnutí kotle a přímý výběr pracovního režimu (`Normální`, `Den / Noc`, `Ekonomický`, `Kalendář`, `Pokojový termostat`) přes `preset_mode` |
+| **Kotel** (`kovarson_panda_climate`) | `off` / `heat`, akce `heating` / `idle` / `off` | Aktuální teplota kotle, zapnutí/vypnutí, přímý výběr `preset_mode` (`Normální`, `Den / Noc`, `Ekonomický`, `Kalendář`, `Pokojový termostat`) a při `allow_parameter_write: true` také cílová teplota `Tzad` (`35–90 °C`) s chytrou prací s korekcemi v režimech `D/N`, `EKO` a `KAL` |
+
+*(Při zapnutí `enable_water_heater: true` se navíc vytvoří volitelná entita **`water_heater`** pro čidlo a čerpadlo TUV využívající číselný stav `teplota_vypnuti_cerpadla_tuv_num`.)*
 
 ### Základní senzory a teploty
 
-| Klíč (`<base_topic>/<klíč>`) | Jednotka | Popis                                                                                               |
-|------------------------------|----------|-----------------------------------------------------------------------------------------------------|
-| `teplota_kotle`              | °C       | Aktuální teplota kotle *(aktualizuje se nepřetržitě na všech obrazovkách)*                          |
-| `zadana_teplota`             | °C       | Zadaná teplota kotle                                                                                |
-| `stav_kotle`                 | —        | Textový stav kotle z hlavní obrazovky *(např. Regulace, Dozor, Vypnut)*                             |
-| `rezim`                      | —        | Přeložený název pracovního režimu *(Normální, Den / Noc, Ekonomický, Kalendář, Pokojový termostat)* |
-| `teplota_tuv`                | °C       | Teplota TUV *(načítáno makrem **Načíst ostatní teploty** / automaticky)*                            |
-| `teplota_podavace`           | °C       | Teplota podavače *(načítáno makrem / automaticky)*                                                  |
-| `teplota_cirkulace`          | °C       | Teplota cirkulace *(načítáno makrem / automaticky)*                                                 |
-| `teplota_podlahovky`         | °C       | Teplota podlahovky *(načítáno makrem / automaticky)*                                                |
-| `alarm_typ`                  | —        | Typ aktivního alarmu z displeje *(s JSON atributy `<base_topic>/alarm_attributes`)*                 |
-| `lcd_displej`                | —        | Živý náhled 4 řádků LCD displeje *(JSON atributy `line_1..line_4`, `screen`, `is_main_screen`)*     |
+| Klíč (`<base_topic>/<klíč>`) | Jednotka | Popis                                                                                                   |
+|------------------------------|----------|---------------------------------------------------------------------------------------------------------|
+| `teplota_kotle`              | °C       | Aktuální teplota kotle *(aktualizuje se nepřetržitě na všech obrazovkách)*                              |
+| `zadana_teplota`             | °C       | Zadaná teplota kotle                                                                                    |
+| `stav_kotle`                 | —        | Textový stav kotle z hlavní obrazovky *(např. Regulace, Dozor, Vypnut)*                                 |
+| `rezim`                      | —        | Přeložený název pracovního režimu *(Normální, Den / Noc, Ekonomický, Kalendář, Pokojový termostat)*     |
+| `teplota_tuv`                | °C       | Teplota TUV *(volitelný vlastní název přes `tuv_sensor_name`; načítáno makrem / automaticky)*           |
+| `teplota_podavace`           | °C       | Teplota podavače *(načítáno makrem / automaticky)*                                                      |
+| `teplota_cirkulace`          | °C       | Teplota cirkulace *(načítáno makrem / automaticky)*                                                     |
+| `teplota_podlahovky`         | °C       | Teplota podlahovky *(načítáno makrem / automaticky)*                                                    |
+| `alarm_typ`                  | —        | Typ aktivního alarmu z displeje *(s JSON atributy `<base_topic>/alarm_attributes`)*                     |
+| `lcd_displej`                | —        | Živý náhled 4 řádků LCD displeje *(JSON atributy `line_1..line_4`, `screen`, `is_main_screen`, `edit_mode`)* |
 
 ### Binární senzory (stavy a indikátory)
 
-| Klíč (`<base_topic>/<klíč>`) | Třída     | Popis                                                                               |
-|------------------------------|-----------|-------------------------------------------------------------------------------------|
-| `kotel_zapnuty`              | `power`   | Indikátor zapnutého / vypnutého kotle                                               |
-| `cerpadlo`                   | `running` | Běh oběhového čerpadla *(bit `0x04` stavového bajtu)*                               |
-| `ventilator`                 | `running` | Běh ventilátoru *(bit `0x02` stavového bajtu)*                                      |
-| `podavac`                    | `running` | Běh podavače paliva *(bit `0x01` stavového bajtu)*                                  |
-| `cerpadlo_tuv`               | `running` | Čerpadlo TUV *(bit `0x08` stavového bajtu, dle manuálu kap. 1.4.2)*                 |
-| `cerpadlo_podlahovky`        | `running` | Čerpadlo podlahového topení *(bit `0x10` stavového bajtu, dle manuálu kap. 1.4.2)*  |
-| `cerpadlo_cirkulace`         | `running` | Cirkulační čerpadlo *(bit `0x20` stavového bajtu, dle manuálu kap. 1.4.2)*          |
-| `pokojovy_termostat`         | —         | Pokojový termostat *(bit `0x40` stavového bajtu, dosažena teplota v místnosti)*     |
-| `alarm`                      | `problem` | Aktivní alarm kotle *(LCD text nebo HW dioda `0x80`)*                               |
-| `alarm_dioda`                | `problem` | Diagnostická indikace HW kontrolky `ALARM` *(bit `0x80` stavového bajtu)*           |
-| `porucha_cidla`              | `problem` | Diagnostická indikace poruchy teplotního čidla                                      |
-| `priorita_tuv`               | —         | Indikace aktivní priority TUV (`PRIOR. Ttuv`) na hlavní obrazovce                   |
+| Klíč (`<base_topic>/<klíč>`) | Třída     | Popis                                                                                     |
+|------------------------------|-----------|-------------------------------------------------------------------------------------------|
+| `kotel_zapnuty`              | `power`   | Indikátor zapnutého / vypnutého kotle                                                     |
+| `cerpadlo`                   | `running` | Běh oběhového čerpadla *(bit `0x04` stavového bajtu)*                                     |
+| `ventilator`                 | `running` | Běh ventilátoru *(bit `0x02` stavového bajtu)*                                            |
+| `podavac`                    | `running` | Běh podavače paliva *(bit `0x01` stavového bajtu)*                                        |
+| `cerpadlo_tuv`               | `running` | Čerpadlo TUV *(bit `0x08`, pozorován při půlnočním protočení `0:00`)*                     |
+| `cerpadlo_podlahovky`        | `running` | Čerpadlo podlahového topení *(bit `0x10`, pozorován při půlnočním protočení `0:00`)*      |
+| `cerpadlo_cirkulace`         | `running` | Cirkulační čerpadlo *(bit `0x20`, pozorován při půlnočním protočení `0:00`)*              |
+| `pokojovy_termostat`         | —         | Pokojový termostat *(bit `0x40` stavového bajtu, dosažena teplota v místnosti)*           |
+| `alarm`                      | `problem` | Aktivní alarm kotle *(LCD text nebo HW dioda `0x80`)*                                     |
+| `alarm_dioda`                | `problem` | Diagnostická indikace HW kontrolky `ALARM` *(bit `0x80` stavového bajtu)*                 |
+| `porucha_cidla`              | `problem` | Diagnostická indikace poruchy teplotního čidla                                            |
+| `priorita_tuv`               | —         | Indikace aktivní priority TUV (`PRIOR. Ttuv`) na hlavní obrazovce                         |
+| `priorita_tuv_nastaveni`     | —         | Diagnostický stav priority TUV ze servisního menu *(při `allow_service_write: true` také `switch`)* |
 
-### Parametry kotle z uživatelského menu
+### Parametry kotle z hlavního menu (13 položek)
 
-*(Načítají se automaticky po startu při `auto_read_params_on_start: true`, tlačítkem **Načíst parametry kotle** nebo pasivně při procházení menu. Při `allow_parameter_write: true` se pro všech 13 položek vytvoří také konfigurační `number` entity `cmd/set_<klíč>`.)*
+*(Načítají se automaticky po startu při `auto_read_params_on_start: true`, tlačítkem **Načíst parametry kotle** nebo pasivně při procházení menu. Při `allow_parameter_write: true` se vytvoří `11` `number` entit — u 3 časových/násobkových položek znamená `0 = VYP` — a `2` `select` entity s volbami `VYP / °C` pro čerpadla ÚT a TUV.)*
 
 | Klíč (`<base_topic>/<klíč>`)   | Jednotka | Popis                                                    |
 |--------------------------------|----------|----------------------------------------------------------|
@@ -303,27 +309,84 @@ proto **projeví na všech připojených displejích** (na kotli i na dálkovýc
 | `doba_mezi_podavanim`          | s        | Doba mezi podáváním *(přepočteno na sekundy)*            |
 | `nasobek_podavani`             | —        | Násobek podávání                                         |
 
+### Parametry servisního menu (18 položek)
+
+*(Načítají se výhradně ručním tlačítkem **Načíst servisní parametry** nebo pasivně při procházení. Při `allow_service_write: true` se zpřístupní zápis 15 položek: `9` `number`, `5` `select` s `VYP / 20–80 °C` a `1` `switch`; bezpečnostní limity a jazyk 🔒 jsou vždy jen pro čtení.)*
+
+| Klíč (`<base_topic>/<klíč>`)           | Typ zápisu (`allow_service_write`) | Popis                                     |
+|----------------------------------------|:----------------------------------:|-------------------------------------------|
+| `servis_jazyk`                         | 🔒 jen pro čtení                   | Jazyk kotle                               |
+| `teplota_zapnuti_cerpadla_tuv`         | `select` (`VYP / 20–80 °C`)        | Teplota zapnutí čerpadla TUV              |
+| `teplota_zapnuti_cerpadla_podlahovky`  | `select` (`VYP / 20–80 °C`)        | Teplota zapnutí čerpadla podlahovky       |
+| `teplota_zapnuti_cerpadla_cirkulace`   | `select` (`VYP / 20–80 °C`)        | Teplota zapnutí cirkulačního čerpadla     |
+| `teplota_vypnuti_cerpadla_podlahovky`  | `select` (`VYP / 20–80 °C`)        | Teplota vypnutí čerpadla podlahovky       |
+| `teplota_vypnuti_cerpadla_cirkulace`   | `select` (`VYP / 20–80 °C`)        | Teplota vypnutí cirkulačního čerpadla     |
+| `doba_uhasinani`                       | `number` (`0 = VYP`, `1–24 h`)     | Doba uhasínání                            |
+| `doba_topeni`                          | `number` (`0 = VYP`, `1–24 h`)     | Doba topení                               |
+| `doba_presypavani_paliva`              | `number` (`0 = VYP`, `1–60 min`)   | Doba přesypávání paliva                   |
+| `teplota_podavace_alarm`               | 🔒 jen pro čtení                   | Teplota podavače – alarm *(bezpeč. limit)*|
+| `priorita_tuv_nastaveni`               | `switch` (`ANO / NE`)              | Priorita TUV *(nastavení)*                |
+| `cas_vypnuti_cerpadla`                 | `number` (`0 = VYP`, `1–60 min`)   | Čas vypnutí čerpadla *(režim `TERM`)*     |
+| `cas_nedostatku_paliva`                | `number` (`0 = VYP`, `1–240 min`)  | Čas nedostatku paliva                     |
+| `maximalni_vykon_ventilatoru`          | `number` (`1–100`)                 | Maximální výkon ventilátoru               |
+| `minimalni_vykon_ventilatoru`          | `number` (`1–100`)                 | Minimální výkon ventilátoru               |
+| `hystereze`                            | `number` (`1–15 °C`)               | Hystereze                                 |
+| `maximalni_teplota`                    | 🔒 jen pro čtení                   | Maximální teplota *(bezpeč. limit)*       |
+| `minimalni_teplota`                    | `number` (`20–65 °C`)              | Minimální teplota                         |
+
+### Ruční ovládání (5 entit, `allow_manual_control: true`)
+
+| Klíč (`<base_topic>/<klíč>`) | Typ / dostupnost                                      | Popis                                                                       |
+|------------------------------|-------------------------------------------------------|-----------------------------------------------------------------------------|
+| `rucni_ovladani`             | `switch` (`cmd/manual_mode`)                          | Vstoupí do zeleného režimu `Rucni ovladani` (`OK`) / bezpečně ho ukončí (`OK`) |
+| `rucni_podavac`              | `switch` *(jen při `rucni_ovladani = ON`)*            | Ruční podavač (`zap_vyp`, bit `0x01`; bez `5 s` prodlevy vypínače)          |
+| `rucni_ventilator`           | `switch` *(jen při `rucni_ovladani = ON`)*            | Ruční ventilátor (`zpet` / `BACK`, bit `0x02`)                              |
+| `rucni_cerpadlo`             | `switch` *(jen při `rucni_ovladani = ON`)*            | Ruční čerpadlo ÚT (`zmena_rezimu`, bit `0x04`)                              |
+| `rucni_otacky_ventilatoru`   | `number` `10–100 %` *(jen při `rucni_ventilator = ON`)* | Ruční otáčky ventilátoru ověřené přímo z LCD displeje                       |
+
 ### Tlačítka, makra a diagnostika
 
-| Klíč / Akce                               | Typ              | Popis                                                                                |
-|-------------------------------------------|------------------|--------------------------------------------------------------------------------------|
-| `nacist_teploty`                          | Tlačítko (makro) | **Načíst ostatní teploty** – krátce zobrazí přehled teplot a vrátí displej zpět domů |
-| `nacist_parametry`                        | Tlačítko (makro) | **Načíst parametry kotle** – projde menu šipkou dolů a aktualizuje všechny parametry |
-| `synchronizovat_cas`                      | Tlačítko (makro) | **Synchronizovat čas kotle** – nastaví hodiny, minuty a den podle času HA            |
-| `sipka_nahoru` / `sipka_dolu`             | Tlačítko         | **Šipka nahoru** / **Šipka dolů**                                                    |
-| `zpet` / `enter`                          | Tlačítko         | **Domů (Zpět)** / **ENTER (Potvrdit)**                                               |
-| `zmena_rezimu` / `zap_vyp`                | Tlačítko         | **Změna režimu (NOR/D/N/EKO)** / **Vypínač (Zap/Vyp)**                               |
-| `rezim_kod` / `cas_kotle` / `den_v_tydnu` | Diagnostika      | Kód pracovního režimu, aktuální čas kotle a den v týdnu                              |
-| `verze_fw` / `status_bajt`                | Diagnostika      | Verze firmware řídicí jednotky a hexadecimální stavový bajt (`0x..`)                 |
-| `porucha_cidla_detail`                    | Diagnostika      | Detailní určení vadného teplotního čidla                                             |
-| `odchylka_casu_kotle`                     | Diagnostika      | Odchylka času kotle od času Home Assistantu (min)                                    |
-| `stav_operace`                            | Diagnostika      | Aktuální stav operace a poslední výsledek (`<base_topic>/stav_operace_attributes`)   |
-| `rs485_kvalita`                           | Diagnostika      | Kvalita příjmu RS485 podle CRC-8 (%, okno 200 rámců + čítače v atributech)           |
+| Klíč / Akce                               | Typ              | Popis                                                                                      |
+|-------------------------------------------|------------------|--------------------------------------------------------------------------------------------|
+| `nacist_teploty`                          | Tlačítko (makro) | **Načíst ostatní teploty** – krátce zobrazí přehled teplot a vrátí displej zpět domů       |
+| `nacist_parametry`                        | Tlačítko (makro) | **Načíst parametry kotle** – projde hlavní menu šipkou dolů a aktualizuje všechny parametry |
+| `nacist_servisni_parametry`               | Tlačítko (makro) | **Načíst servisní parametry** – ručně projde servisní menu *(s bezpečnou detekcí PINu)*    |
+| `synchronizovat_cas`                      | Tlačítko (makro) | **Synchronizovat čas kotle** – nastaví hodiny, minuty a den přesně na hranici `:00`        |
+| `sipka_nahoru` / `sipka_dolu`             | Tlačítko         | **Šipka nahoru** / **Šipka dolů**                                                          |
+| `zpet` / `enter`                          | Tlačítko         | **Domů (Zpět)** / **ENTER (Potvrdit)**                                                     |
+| `zmena_rezimu` / `zap_vyp`                | Tlačítko         | **Změna režimu (NOR/D/N/EKO)** / **Vypínač (Zap/Vyp)**                                     |
+| `rezim_kod` / `cas_kotle` / `den_v_tydnu` | Diagnostika      | Kód pracovního režimu, aktuální čas kotle a den v týdnu                                    |
+| `verze_fw` / `status_bajt`                | Diagnostika      | Verze firmware řídicí jednotky a hexadecimální stavový bajt (`0x..`)                       |
+| `porucha_cidla_detail`                    | Diagnostika      | Detailní určení vadného teplotního čidla                                                   |
+| `odchylka_casu_kotle`                     | Diagnostika      | Odchylka času kotle od času Home Assistantu (min)                                          |
+| `stav_operace`                            | Diagnostika      | Aktuální stav operace *(vč. Čekání na :00, Ruční ovládání, Načítání servisních parametrů)* |
+| `rs485_kvalita`                           | Diagnostika      | Kvalita příjmu RS485 podle CRC-8 (%, okno 200 rámců, `tx_packets_sent`, `tx_stale_skips`) |
 
 </details>
 
 <details>
-<summary>Ukázková Lovelace karta – virtuální panel kotle Kovarson Panda</summary>
+<summary>Virtuální panel kotle v Home Assistantu (nativní Lovelace karta + Markdown alternativa)</summary>
+
+### Doporučeno: vlastní fotorealistická Lovelace karta (`kovarson-panda-card.js`)
+
+Karta vykresluje stejný živý čelní panel jako Ingress Web UI (4řádkový podsvícený LCD displej měnící barvu podle režimu /
+editace / alarmu, červený 7segmentový teploměr `°C`, 6 modrých a 2 červené LED s ikonami panelu a 6 klikacích tlačítek).
+Funguje i v mobilní aplikaci a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
+
+1. Stáhněte `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**, endpoint
+   `/api/card.js`, nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do
+   `/config/www/kovarson-panda-card.js`.
+2. V HA otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a
+   typ **JavaScript modul**.
+3. Přidejte kartu na libovolný dashboard:
+
+```yaml
+type: custom:kovarson-panda-card
+```
+
+*(Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`.)*
+
+### Alternativa: vestavěná Markdown karta bez vlastního JS
 
 Karta používá jen vestavěné Lovelace karty (bez HACS). Pro funkčnost 6 tlačítek panelu zapněte `allow_raw_buttons: true`.
 
@@ -380,8 +443,10 @@ cards:
 <details>
 <summary>RS485 protokol, MQTT topicy a řešení problémů</summary>
 
-- **RS485 rámce**: doplněk čte 19bajtové pakety (`0xAA … 0x00`, řádky `0..5`) a vyhodnocuje stránky menu až po dvou
-  shodných snímcích za sebou (ochrana proti promíchání řádků při přepínání obrazovek).
+- **RS485 rámce a časování**: doplněk čte 19bajtové pakety (`0xAA … 0x00`, řádky `0..5`) s výchozí přísnou kontrolou
+  CRC-8 (`strict_crc: true`, záloha `strict_crc: false`), detekuje zelený editační/ruční režim přes `frame[3]`
+  (`0xb0–0xb5`) i `L3[0] == 0x01` a na FTDI převodnících automaticky snižuje USB `latency_timer` na `1 ms` (přesný `1×`
+  stisk + `2× btn_idle` uvolnění). Stránky menu vyhodnocuje až po dvou shodných snímcích za sebou.
 - **MQTT topicy**:
     - Dostupnost (LWT): `<base_topic>/availability` *(`online` / `offline`, při výpadku RS485 > 60 s nebo ukončení
       doplňku přechází do `offline`)*
@@ -397,7 +462,7 @@ cards:
 | **Chyba připojení k MQTT**         | Zkontrolujte `mqtt_host`, `mqtt_port`, `mqtt_user` a `mqtt_pass`; pro vestavěný Mosquitto broker použijte `core-mosquitto` a port `1883`. |
 | **Nepřicházejí žádná data**        | Zkontrolujte zapojení vodičů A/B na RS485 převodníku a ověřte rychlost `baud_rate: 57600`.                                                |
 | **Doplňkové teploty jsou prázdné** | Počkejte 15 s po startu nebo stiskněte **Načíst ostatní teploty**; ujistěte se, že displej kotle je na hlavní obrazovce.                  |
-| **Parametry kotle chybí**          | Parametry se nenačítají automaticky – spusťte tlačítko **Načíst parametry kotle** a pro kontrolu v logu případně zapněte `debug: true`.   |
+| **Parametry kotle chybí**          | Parametry hlavního menu se při `auto_read_params_on_start: true` načítají cca 35 s po startu (nebo tlačítkem **Načíst parametry kotle**); servisní menu se čte ručním tlačítkem **Načíst servisní parametry**. |
 
 </details>
 
@@ -408,14 +473,14 @@ cards:
 Přehled toho, co doplněk aktuálně umí oproti kompletnímu manuálu řídicí jednotky PANDA a co je v plánu doplnit, je
 detailně rozepsán v samostatném souboru **[FEATURES.md](FEATURES.md)**.
 
-| Oblast dle manuálu                       | Stav | Shrnutí                                                                                                                           |
-|------------------------------------------|:----:|-----------------------------------------------------------------------------------------------------------------------------------|
-| **Teploty a základní stavy**             |  ✅  | Všech 5 teplotních čidel, `Tzad`, stav kotle, režim, čas, den v týdnu a verze FW                                                  |
-| **Parametry hlavního menu (13 položek)** |  ✅  | Čtení (vč. `VYP` a auto-načtení po startu) i volitelný LCD-ověřený **zápis z HA** (`allow_parameter_write: true`, vč. `Tzad` i `VYP`)            |
-| **Web UI (Ingress) a síťové RS485**      |  ✅  | Živý virtuální panel kotle s RS485/CRC-8 diagnostikou v postranním panelu HA, podpora TCP/RFC2217 (`serial_url`) a Blueprinty automatizací        |
-| **Ovládání a pracovní režimy**           |  🟡  | Všech 6 tlačítek, `climate` (`off`/`heat`, `preset_mode`, volitelné `Tzad`) a indikace priority TUV; chybí ruční režim a kalendář `KAL`         |
-| **Stavové diody panelu (8 indikátorů)**  |  ✅  | Všech 8 bitů (`0x01`–`0x80`) dekódováno; bity `0x01`, `0x02`, `0x04`, `0x40` ověřeny na kotli, ostatní dle pořadí v manuálu kap. 1.4.2          |
-| **Alarmy a servisní menu**               |  🟡  | Alarmy a poruchy čidel z LCD i diody `0x80`; servisní parametry (18 položek) zatím nejsou čteny ani upravovány                                   |
+| Oblast dle manuálu                           | Stav | Shrnutí                                                                                                                                                            |
+|----------------------------------------------|:----:|--------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Teploty a základní stavy**                 |  ✅  | Všech 5 teplotních čidel, `Tzad`, stav kotle, režim, čas, den v týdnu a verze FW                                                                                   |
+| **Parametry hlavního menu (13 položek)**     |  ✅  | Čtení (vč. auto-načtení po startu) i volitelný LCD-ověřený zápis (`11 number + 2 select` s `VYP`, chytrá korekce `Tzad` v `D/N`, `EKO`, `KAL`)                     |
+| **Servisní menu (18 položek) a alarmy**      |  ✅  | Všechny alarmy a poruchy čidel + 18/18 čtení servisního menu (`nacist_servisni_parametry`), volitelný zápis 15/18, 3 bezpečnostní/jazykové položky 🔒 jen pro čtení |
+| **Ovládání, ruční režim a pracovní režimy**  |  🟡  | Všech 6 tlačítek, `climate`, priorita TUV (čtení i zápis), synchronizace času na `:00` i plné **ruční ovládání** (kap. 5.3); nepokrytý zbývá jen týdenní kalendář `KAL` |
+| **Stavové diody panelu (8 indikátorů)**      |  ✅  | `0x01`, `0x02`, `0x04`, `0x40` ověřeny na kotli; `0x08`, `0x10`, `0x20` pozorovány při půlnočním protočení `0:00`; `0x80` čeká na živý alarm                       |
+| **Web UI (Ingress), Lovelace karta a RS485** |  ✅  | Fotorealistický panel, nativní karta `kovarson-panda-card.js`, `serial_url`, výchozí `strict_crc: true`, `1 ms` USB latence a Blueprinty automatizací              |
 
 ---
 
