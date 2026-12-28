@@ -5,7 +5,7 @@
 # Kovarson Panda for Home Assistant
 
 **RS485 → MQTT bridge for Kovarson Panda boilers – live temperatures, component states, main & service menu read/write,
-manual control, exact `:00` clock sync, photorealistic virtual panel (Ingress Web UI & native Lovelace card), and a
+manual control, exact `:00` clock sync, photorealistic virtual panel (Ingress Web UI & Lovelace card), and a
 Climate entity with MQTT Auto-Discovery.**
 
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/addons/)
@@ -40,7 +40,7 @@ Climate entity with MQTT Auto-Discovery.**
     </td>
     <td width="50%" valign="top">
       <strong>Remote &amp; manual control + virtual panel</strong><br />
-      Emulates a virtual display panel (address <code>1–3</code>, automatic FTDI <code>1 ms</code> low-latency), adds opt-in <strong>manual control</strong> (<code>allow_manual_control</code>: feeder, fan + speed %, CH pump), and provides a photorealistic <strong>Ingress Web UI</strong> &amp; native <strong>Lovelace card</strong>.
+      Emulates a virtual display panel (address <code>1–3</code>, automatic FTDI <code>1 ms</code> low-latency), adds opt-in <strong>manual control</strong> (<code>allow_manual_control</code>: feeder, fan + speed %, CH pump), and provides a photorealistic <strong>Ingress Web UI</strong> &amp; <strong>Lovelace card</strong>.
     </td>
   </tr>
   <tr>
@@ -54,6 +54,33 @@ Climate entity with MQTT Auto-Discovery.**
     </td>
   </tr>
 </table>
+
+---
+
+## Virtual Panel & Lovelace Card
+
+<p align="center">
+  <img alt="Photorealistic Kovarson Panda virtual panel" src="docs/panel-preview.png" width="720" />
+</p>
+
+The same photorealistic front panel (backlit 4-line LCD changing color for normal / edit / alarm modes, red 7-segment
+`°C` readout, 6 blue + 2 red LEDs with panel icons, and 6 clickable buttons) is available both in the built-in
+**Ingress Web UI** (with automatic light/dark background matching Home Assistant's theme) and as a **photorealistic
+Lovelace card (`kovarson-panda-card.js`)** on any dashboard – working in the HA mobile app and remotely via Nabu Casa,
+with automatic entity discovery across all 10 languages.
+
+1. Download `kovarson-panda-card.js` from the add-on Web UI (hover the bottom-right corner → **`CARD`**, endpoint
+   `/api/card.js`, or directly from `kovarson_panda/kovarson-panda-card.js`) and save it to
+   `/config/www/kovarson-panda-card.js`.
+2. In HA go to **Settings → Dashboards → Resources → Add Resource**, set URL `/local/kovarson-panda-card.js` and type
+   **JavaScript Module**.
+3. Add the card to any dashboard:
+
+```yaml
+type: custom:kovarson-panda-card
+```
+
+*(Enable `allow_raw_buttons: true` for the 6 clickable buttons.)*
 
 ---
 
@@ -134,27 +161,28 @@ powered from your Home Assistant USB port.
 (`12V+` and `12V−`) are strictly for powering physical remote panels – **never connect `12V+` to the RS485 data
 terminals**, or you risk damaging the boiler controller, panel, and converter.
 
-```mermaid
-flowchart TB
-    subgraph A["With an existing remote panel (daisy-chained)"]
-        direction LR
-        PANDA_A["Kovarson Panda\n(Panel #0 – Connector #15)"]
-        PANEL_A["Remote panel\n(e.g. Panel #1)"]
-        RS485_A["USB–RS485 converter\n(Virtual panel #2)"]
-        HA_A["Home Assistant\n(MQTT Add-on)"]
-        PANDA_A -- " 4 wires: 12V+, 12V−,\nINFO+, INFO− " --> PANEL_A
-        PANEL_A -- " 2 center pins:\nINFO+ → A+, INFO− → B− " --> RS485_A
-        RS485_A -- " USB (57600 baud) " --> HA_A
-    end
+**Option 1 – with an existing remote panel (daisy-chained):**
 
-    subgraph B["Without a remote panel (direct connection)"]
-        direction LR
-        PANDA_B["Kovarson Panda\n(Panel #0 – Connector #15)"]
-        RS485_B["USB–RS485 converter\n(Virtual panel #2)"]
-        HA_B["Home Assistant\n(MQTT Add-on)"]
-        PANDA_B -- " 2 bottom pins:\nINFO+ → A+, INFO− → B− " --> RS485_B
-        RS485_B -- " USB (57600 baud) " --> HA_B
-    end
+```mermaid
+flowchart LR
+    PANDA_A["Kovarson Panda\n(Panel #0 – Connector #15)"]
+    PANEL_A["Remote panel\n(e.g. Panel #1)"]
+    RS485_A["USB–RS485 converter\n(Virtual panel #2)"]
+    HA_A["Home Assistant\n(MQTT Add-on)"]
+    PANDA_A -- " 4 wires: 12V+, 12V−,\nINFO+, INFO− " --> PANEL_A
+    PANEL_A -- " 2 center pins:\nINFO+ → A+, INFO− → B− " --> RS485_A
+    RS485_A -- " USB (57600 baud) " --> HA_A
+```
+
+**Option 2 – without a remote panel (direct connection):**
+
+```mermaid
+flowchart LR
+    PANDA_B["Kovarson Panda\n(Panel #0 – Connector #15)"]
+    RS485_B["USB–RS485 converter\n(Virtual panel #2)"]
+    HA_B["Home Assistant\n(MQTT Add-on)"]
+    PANDA_B -- " 2 bottom pins:\nINFO+ → A+, INFO− → B− " --> RS485_B
+    RS485_B -- " USB (57600 baud) " --> HA_B
 ```
 
 <details>
@@ -226,7 +254,7 @@ Configure the add-on in Home Assistant under the **Configuration** tab (`kovarso
 | `allow_manual_control` | `false`            | Expose 5 entities for **manual control** (`rucni_ovladani`, `rucni_podavac`, `rucni_ventilator`, `rucni_cerpadlo`, `rucni_otacky_ventilatoru`) with `availability` interlocks and alarm blocking |
 | `enable_water_heater`  | `false`            | Enable optional native `water_heater` entity for the DHW sensor and pump *(keep `false` if the DHW input is repurposed, e.g. radiator water)*                                            |
 | `tuv_sensor_name`      | `""`               | Optional custom display name for `teplota_tuv` *(e.g. `Radiator temperature`; empty = default localized name, `unique_id` unchanged)*                                                     |
-| `enable_web_ui`        | `true`             | Enable the built-in Home Assistant **Ingress** web UI – photorealistic live front panel with a `CARD` link to download the native Lovelace card                                          |
+| `enable_web_ui`        | `true`             | Enable the built-in Home Assistant **Ingress** web UI – photorealistic live front panel with a `CARD` link to download the photorealistic Lovelace card                                |
 | `language`             | `"auto"`           | Entity name language: `auto` *(detects Home Assistant's language; 10 languages supported: `cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`, others → `en`)* or manual selection |
 | `debug`                | `false`            | Verbose menu page traversal logging in the add-on log                                                                                                                                     |
 
@@ -365,82 +393,6 @@ add-on **physically navigates to those pages** and then returns to the home scre
 </details>
 
 <details>
-<summary>Virtual Kovarson Panda panel in Home Assistant (native Lovelace card + Markdown fallback)</summary>
-
-### Recommended: native photorealistic Lovelace card (`kovarson-panda-card.js`)
-
-Renders the same live front panel as the Ingress Web UI (backlit 4-line LCD changing color for normal / edit / alarm
-modes, red 7-segment `°C` readout, 6 blue + 2 red LEDs with panel icons, and 6 clickable buttons). Works in the HA
-mobile app and remotely via Nabu Casa, with automatic entity discovery across all 10 languages.
-
-1. Download `kovarson-panda-card.js` from the add-on Web UI (hover the bottom-right corner → **`CARD`**, endpoint
-   `/api/card.js`, or directly from `kovarson_panda/kovarson-panda-card.js`) and save it to
-   `/config/www/kovarson-panda-card.js`.
-2. In HA go to **Settings → Dashboards → Resources → Add Resource**, set URL `/local/kovarson-panda-card.js` and type
-   **JavaScript Module**.
-3. Add the card to any dashboard:
-
-```yaml
-type: custom:kovarson-panda-card
-```
-
-*(Enable `allow_raw_buttons: true` for the 6 clickable buttons.)*
-
-### Alternative: built-in Markdown card (no custom JS)
-
-Uses built-in Lovelace cards only (no HACS required). Enable `allow_raw_buttons: true` for the 6 physical buttons.
-
-```yaml
-type: vertical-stack
-cards:
-  - type: markdown
-    title: Kovarson Panda
-    content: >-
-      {% set scr = state_attr('sensor.kovarson_panda_lcd_displej', 'screen') %}
-      {% set temp = states('sensor.kovarson_panda_teplota_kotle') %}
-      ```text
-      {{ scr if scr else states('sensor.kovarson_panda_lcd_displej') }}
-      ```
-      **Boiler temperature:** {{ temp }} °C
-      **Status LEDs:**
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_podavac', 'on') else '⚪' }} Feeder
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_ventilator', 'on') else '⚪' }} Fan
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_cerpadlo', 'on') else '⚪' }} Pump
-      {{ '🔴' if is_state('binary_sensor.kovarson_panda_pokojovy_termostat', 'on') else '⚪' }} Thermostat
-      {{ '🚨' if is_state('binary_sensor.kovarson_panda_alarm', 'on') else '⚪' }} Alarm
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_nahoru
-        name: Up
-        icon: mdi:arrow-up-bold
-      - type: button
-        entity: button.kovarson_panda_enter
-        name: ENTER
-        icon: mdi:keyboard-return
-      - type: button
-        entity: button.kovarson_panda_zmena_rezimu
-        name: Mode
-        icon: mdi:tune
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_dolu
-        name: Down
-        icon: mdi:arrow-down-bold
-      - type: button
-        entity: button.kovarson_panda_zpet
-        name: Back
-        icon: mdi:home
-      - type: button
-        entity: button.kovarson_panda_zap_vyp
-        name: Power
-        icon: mdi:power
-```
-
-</details>
-
-<details>
 <summary>RS485 protocol, MQTT topics &amp; troubleshooting</summary>
 
 - **RS485 frames & timing**: reads 19-byte frames (`0xAA … 0x00`, lines `0..5`) with strict CRC-8 enabled by default
@@ -480,7 +432,7 @@ maintained in **[FEATURES.en.md](FEATURES.en.md)**.
 | **Service menu (18 items) & alarms**       |   ✅   | All alarms and sensor faults plus 18/18 service menu readout (`nacist_servisni_parametry`), optional write for 15/18, 3 safety/language items 🔒 read-only |
 | **Control, manual mode & operating modes** |   🟡   | All 6 buttons, `climate`, DHW priority (read & write), exact `:00` clock sync, and full **manual control** (Section 5.3); only weekly schedule `KAL` remains |
 | **Front-panel status LEDs (8 indicators)** |   ✅   | `0x01`, `0x02`, `0x04`, `0x40` verified on hardware; `0x08`, `0x10`, `0x20` observed during midnight exercise `0:00`; `0x80` awaiting live alarm capture   |
-| **Ingress Web UI, Lovelace card & RS485**  |   ✅   | Photorealistic front panel, native `kovarson-panda-card.js`, `serial_url`, default `strict_crc: true`, `1 ms` USB latency, and automation blueprints       |
+| **Ingress Web UI, Lovelace card & RS485**  |   ✅   | Photorealistic front panel, photorealistic `kovarson-panda-card.js`, `serial_url`, default `strict_crc: true`, `1 ms` USB latency, and automation blueprints |
 
 ---
 

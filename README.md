@@ -40,7 +40,7 @@ Climate s MQTT Auto-Discovery.**
     </td>
     <td width="50%" valign="top">
       <strong>Dálkové a ruční ovládání + virtuální panel</strong><br />
-      Emuluje virtuální panel (adresa <code>1–3</code>, automatická nízká latence FTDI <code>1 ms</code>), nabízí opt-in <strong>ruční ovládání</strong> (<code>allow_manual_control</code>: podavač, ventilátor + otáčky %, čerpadlo ÚT) a fotorealistické <strong>Ingress Web UI</strong> i nativní <strong>Lovelace kartu</strong>.
+      Emuluje virtuální panel (adresa <code>1–3</code>, automatická nízká latence FTDI <code>1 ms</code>), nabízí opt-in <strong>ruční ovládání</strong> (<code>allow_manual_control</code>: podavač, ventilátor + otáčky %, čerpadlo ÚT) a fotorealistické <strong>Ingress Web UI</strong> i <strong>Lovelace kartu</strong>.
     </td>
   </tr>
   <tr>
@@ -54,6 +54,33 @@ Climate s MQTT Auto-Discovery.**
     </td>
   </tr>
 </table>
+
+---
+
+## Virtuální panel a Lovelace karta
+
+<p align="center">
+  <img alt="Fotorealistický virtuální panel Kovarson Panda" src="docs/panel-preview.png" width="720" />
+</p>
+
+Stejný fotorealistický čelní panel (4řádkový podsvícený LCD displej měnící barvu podle režimu / editace / alarmu, červený
+7segmentový teploměr `°C`, 6 modrých a 2 červené LED s ikonami panelu a 6 klikacích tlačítek) je dostupný jak ve
+vestavěném **Ingress Web UI** (s automatickým světlým/tmavým pozadím podle aktivního motivu Home Assistantu), tak jako
+**fotorealistická Lovelace karta (`kovarson-panda-card.js`)** pro libovolný dashboard – funguje i v mobilní aplikaci a
+vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
+
+1. Stáhněte `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**, endpoint
+   `/api/card.js`, nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do
+   `/config/www/kovarson-panda-card.js`.
+2. V HA otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a
+   typ **JavaScript modul**.
+3. Přidejte kartu na libovolný dashboard:
+
+```yaml
+type: custom:kovarson-panda-card
+```
+
+*(Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`.)*
 
 ---
 
@@ -134,27 +161,28 @@ z USB portu Home Assistantu.
 Napájecí piny (`12V+` a `12V−`) slouží výhradně pro napájení fyzických dálkových panelů – **nikdy nepřipojujte `12V+` na
 datové svorky RS485**, jinak hrozí poškození řídicí jednotky, panelu i převodníku.
 
-```mermaid
-flowchart TB
-    subgraph A["Varianta se stávajícím dálkovým panelem (řetězové zapojení)"]
-        direction LR
-        PANDA_A["Kovarson Panda\n(Panel č. 0 – konektor č. 15)"]
-        PANEL_A["Dálkový panel\n(např. Panel č. 1)"]
-        RS485_A["USB–RS485 převodník\n(Virtuální panel č. 2)"]
-        HA_A["Home Assistant\n(MQTT Add-on)"]
-        PANDA_A -- " 4 žíly: 12V+, 12V−,\nINFO+, INFO− " --> PANEL_A
-        PANEL_A -- " 2 střední piny:\nINFO+ → A+, INFO− → B− " --> RS485_A
-        RS485_A -- " USB (57600 baud) " --> HA_A
-    end
+**Varianta 1 – se stávajícím dálkovým panelem (řetězové zapojení):**
 
-    subgraph B["Varianta bez dálkového panelu (přímé zapojení)"]
-        direction LR
-        PANDA_B["Kovarson Panda\n(Panel č. 0 – konektor č. 15)"]
-        RS485_B["USB–RS485 převodník\n(Virtuální panel č. 2)"]
-        HA_B["Home Assistant\n(MQTT Add-on)"]
-        PANDA_B -- " 2 spodní piny:\nINFO+ → A+, INFO− → B− " --> RS485_B
-        RS485_B -- " USB (57600 baud) " --> HA_B
-    end
+```mermaid
+flowchart LR
+    PANDA_A["Kovarson Panda\n(Panel č. 0 – konektor č. 15)"]
+    PANEL_A["Dálkový panel\n(např. Panel č. 1)"]
+    RS485_A["USB–RS485 převodník\n(Virtuální panel č. 2)"]
+    HA_A["Home Assistant\n(MQTT Add-on)"]
+    PANDA_A -- " 4 žíly: 12V+, 12V−,\nINFO+, INFO− " --> PANEL_A
+    PANEL_A -- " 2 střední piny:\nINFO+ → A+, INFO− → B− " --> RS485_A
+    RS485_A -- " USB (57600 baud) " --> HA_A
+```
+
+**Varianta 2 – bez dálkového panelu (přímé zapojení):**
+
+```mermaid
+flowchart LR
+    PANDA_B["Kovarson Panda\n(Panel č. 0 – konektor č. 15)"]
+    RS485_B["USB–RS485 převodník\n(Virtuální panel č. 2)"]
+    HA_B["Home Assistant\n(MQTT Add-on)"]
+    PANDA_B -- " 2 spodní piny:\nINFO+ → A+, INFO− → B− " --> RS485_B
+    RS485_B -- " USB (57600 baud) " --> HA_B
 ```
 
 <details>
@@ -365,82 +393,6 @@ proto **projeví na všech připojených displejích** (na kotli i na dálkovýc
 </details>
 
 <details>
-<summary>Virtuální panel kotle v Home Assistantu (nativní Lovelace karta + Markdown alternativa)</summary>
-
-### Doporučeno: vlastní fotorealistická Lovelace karta (`kovarson-panda-card.js`)
-
-Karta vykresluje stejný živý čelní panel jako Ingress Web UI (4řádkový podsvícený LCD displej měnící barvu podle režimu /
-editace / alarmu, červený 7segmentový teploměr `°C`, 6 modrých a 2 červené LED s ikonami panelu a 6 klikacích tlačítek).
-Funguje i v mobilní aplikaci a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
-
-1. Stáhněte `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**, endpoint
-   `/api/card.js`, nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do
-   `/config/www/kovarson-panda-card.js`.
-2. V HA otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a
-   typ **JavaScript modul**.
-3. Přidejte kartu na libovolný dashboard:
-
-```yaml
-type: custom:kovarson-panda-card
-```
-
-*(Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`.)*
-
-### Alternativa: vestavěná Markdown karta bez vlastního JS
-
-Karta používá jen vestavěné Lovelace karty (bez HACS). Pro funkčnost 6 tlačítek panelu zapněte `allow_raw_buttons: true`.
-
-```yaml
-type: vertical-stack
-cards:
-  - type: markdown
-    title: Kovarson Panda
-    content: >-
-      {% set scr = state_attr('sensor.kovarson_panda_lcd_displej', 'screen') %}
-      {% set temp = states('sensor.kovarson_panda_teplota_kotle') %}
-      ```text
-      {{ scr if scr else states('sensor.kovarson_panda_lcd_displej') }}
-      ```
-      **Teplota kotle:** {{ temp }} °C
-      **Stavové LED:**
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_podavac', 'on') else '⚪' }} Podavač
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_ventilator', 'on') else '⚪' }} Ventilátor
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_cerpadlo', 'on') else '⚪' }} Čerpadlo
-      {{ '🔴' if is_state('binary_sensor.kovarson_panda_pokojovy_termostat', 'on') else '⚪' }} Termostat
-      {{ '🚨' if is_state('binary_sensor.kovarson_panda_alarm', 'on') else '⚪' }} Alarm
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_nahoru
-        name: Nahoru
-        icon: mdi:arrow-up-bold
-      - type: button
-        entity: button.kovarson_panda_enter
-        name: ENTER
-        icon: mdi:keyboard-return
-      - type: button
-        entity: button.kovarson_panda_zmena_rezimu
-        name: Režim
-        icon: mdi:tune
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_dolu
-        name: Dolů
-        icon: mdi:arrow-down-bold
-      - type: button
-        entity: button.kovarson_panda_zpet
-        name: Zpět
-        icon: mdi:home
-      - type: button
-        entity: button.kovarson_panda_zap_vyp
-        name: Zap/Vyp
-        icon: mdi:power
-```
-
-</details>
-
-<details>
 <summary>RS485 protokol, MQTT topicy a řešení problémů</summary>
 
 - **RS485 rámce a časování**: doplněk čte 19bajtové pakety (`0xAA … 0x00`, řádky `0..5`) s výchozí přísnou kontrolou
@@ -480,7 +432,7 @@ detailně rozepsán v samostatném souboru **[FEATURES.md](FEATURES.md)**.
 | **Servisní menu (18 položek) a alarmy**      |  ✅  | Všechny alarmy a poruchy čidel + 18/18 čtení servisního menu (`nacist_servisni_parametry`), volitelný zápis 15/18, 3 bezpečnostní/jazykové položky 🔒 jen pro čtení |
 | **Ovládání, ruční režim a pracovní režimy**  |  🟡  | Všech 6 tlačítek, `climate`, priorita TUV (čtení i zápis), synchronizace času na `:00` i plné **ruční ovládání** (kap. 5.3); nepokrytý zbývá jen týdenní kalendář `KAL` |
 | **Stavové diody panelu (8 indikátorů)**      |  ✅  | `0x01`, `0x02`, `0x04`, `0x40` ověřeny na kotli; `0x08`, `0x10`, `0x20` pozorovány při půlnočním protočení `0:00`; `0x80` čeká na živý alarm                       |
-| **Web UI (Ingress), Lovelace karta a RS485** |  ✅  | Fotorealistický panel, nativní karta `kovarson-panda-card.js`, `serial_url`, výchozí `strict_crc: true`, `1 ms` USB latence a Blueprinty automatizací              |
+| **Web UI (Ingress), Lovelace karta a RS485** |  ✅  | Fotorealistický panel, fotorealistická karta `kovarson-panda-card.js`, `serial_url`, výchozí `strict_crc: true`, `1 ms` USB latence a Blueprinty automatizací |
 
 ---
 

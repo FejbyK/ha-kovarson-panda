@@ -60,8 +60,9 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   entity `teplota_tuv` bez změny jejího `unique_id`.
 - **Webové rozhraní (Home Assistant Ingress, `enable_web_ui`)**: Výchozí `true`. Vykresluje fotorealistický živý čelní
   panel jednotky Kovarson Panda (podsvícený 4řádkový LCD s barvami normální/edit/alarm, červený 7segmentový teploměr
-  `°C`, 6 modrých + 2 červené stavové LED s ikonami a 6 klikacích tlačítek vč. ikon ručního ovládání), nabízí odkaz
-  **`CARD`** (`/api/card.js`) ke stažení nativní Lovelace karty a stavový endpoint `/api/snapshot`. Server při běhu pod
+  `°C`, 6 modrých + 2 červené stavové LED s ikonami a 6 klikacích tlačítek vč. ikon ručního ovládání), automaticky se
+  přizpůsobuje světlému/tmavému motivu HA, nabízí odkaz **`CARD`** (`/api/card.js`) ke stažení fotorealistické Lovelace
+  karty a stavový endpoint `/api/snapshot`. Server při běhu pod
   HA Supervisor přijímá spojení pouze z Ingress proxy (`172.30.32.2` / `localhost`).
 - **Adresa virtuálního panelu (`panel_address`) a kontrola CRC-8 (`strict_crc`)**: Výchozí adresa `2` emuluje 3.
   panel na sběrnici RS485; pokud ji už obsazuje fyzický panel, změňte `panel_address` na `1` nebo `3`. Volba
@@ -91,13 +92,11 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
 
 ---
 
-## Virtuální panel kotle v Home Assistantu (karta)
+## Virtuální panel kotle v Home Assistantu (Lovelace karta)
 
-### Doporučeno: vlastní fotorealistická Lovelace karta (`kovarson-panda-card.js`)
-
-Karta vykresluje stejný živý čelní panel jako Ingress Web UI (4řádkový LCD displej s podsvícením podle režimu/alarmu,
-7segmentový LED teploměr `°C`, 6 modrých a 2 červené kontrolky a 6 klikacích tlačítek), funguje i v mobilní aplikaci
-a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
+Karta `kovarson-panda-card.js` vykresluje stejný živý fotorealistický čelní panel jako Ingress Web UI (4řádkový LCD
+displej s podsvícením podle režimu/alarmu, 7segmentový LED teploměr `°C`, 6 modrých a 2 červené kontrolky a 6 klikacích
+tlačítek), funguje i v mobilní aplikaci a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
 
 1. Stáhněte soubor `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**,
    nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do `/config/www/kovarson-panda-card.js`.
@@ -112,55 +111,3 @@ type: custom:kovarson-panda-card
 Pro ovládání přes 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. Volitelně lze zadat
 `entity_prefix`, `disable_buttons: true` nebo konkrétní `lcd_entity`, `temperature_entity`, `status_entity`,
 `alarm_entity`, `climate_entity` a `buttons`.
-
-### Alternativa: vestavěná Markdown karta bez vlastního JS
-
-Níže uvedená karta používá pouze vestavěné Lovelace karty (`vertical-stack`, `markdown`, `horizontal-stack`, `button`) – není potřeba žádný doplněk z HACS. Pro fungování 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. *(Názvy entit si případně upravte podle jazyka svého HA.)*
-
-```yaml
-type: vertical-stack
-cards:
-  - type: markdown
-    title: Kovarson Panda
-    content: >-
-      {% set scr = state_attr('sensor.kovarson_panda_lcd_displej', 'screen') %}
-      {% set temp = states('sensor.kovarson_panda_teplota_kotle') %}
-      ```text
-      {{ scr if scr else states('sensor.kovarson_panda_lcd_displej') }}
-      ```
-      **Teplota kotle:** {{ temp }} °C
-      **Stavové LED:**
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_podavac', 'on') else '⚪' }} Podavač
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_ventilator', 'on') else '⚪' }} Ventilátor
-      {{ '🟢' if is_state('binary_sensor.kovarson_panda_cerpadlo', 'on') else '⚪' }} Čerpadlo
-      {{ '🔴' if is_state('binary_sensor.kovarson_panda_pokojovy_termostat', 'on') else '⚪' }} Termostat
-      {{ '🚨' if is_state('binary_sensor.kovarson_panda_alarm', 'on') else '⚪' }} Alarm
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_nahoru
-        name: Nahoru
-        icon: mdi:arrow-up-bold
-      - type: button
-        entity: button.kovarson_panda_enter
-        name: ENTER
-        icon: mdi:keyboard-return
-      - type: button
-        entity: button.kovarson_panda_zmena_rezimu
-        name: Režim
-        icon: mdi:tune
-  - type: horizontal-stack
-    cards:
-      - type: button
-        entity: button.kovarson_panda_sipka_dolu
-        name: Dolů
-        icon: mdi:arrow-down-bold
-      - type: button
-        entity: button.kovarson_panda_zpet
-        name: Zpět
-        icon: mdi:home
-      - type: button
-        entity: button.kovarson_panda_zap_vyp
-        name: Zap/Vyp
-        icon: mdi:power
-```
