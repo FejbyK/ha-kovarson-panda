@@ -56,6 +56,9 @@ configuration:
   allow_service_write:
     name: Autoriser l'écriture des paramètres du menu service depuis HA
     description: Active l'écriture de 15 paramètres du menu service (14 entités number et 1 switch). Les limites de sécurité (Température vis d'alimentation – alarme, Température maximale) et la Langue restent toujours en lecture seule.
+  allow_manual_control:
+    name: Autoriser le contrôle manuel de la chaudière depuis HA
+    description: Expose les entités pour activer le contrôle manuel et commander directement la vis d'alimentation, le ventilateur (+ vitesse %) et la pompe chauffage. À utiliser avec prudence lors de l'allumage/service (désactivé par défaut).
   enable_water_heater:
     name: Créer l'entité chauffe-eau (water_heater)
     description: Active l'entité native water_heater pour la sonde et la pompe ECS. Laisser désactivé si l'entrée ECS sert à un autre usage (ex. radiateurs).

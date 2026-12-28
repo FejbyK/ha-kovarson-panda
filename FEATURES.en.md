@@ -61,7 +61,7 @@
 | Switching operating modes (`NOR` / `D/N` / `EKO` / `KAL` / `TERM`) |   ✅   | `zmena_rezimu` button & `climate` (`preset_mode`)                        | Direct selection (`cmd/preset_mode`) automatically cycles to the requested mode with loop protection |
 | Changing target boiler temperature (`Tzad`) from HA                |   ✅   | `climate` (`+/-`, `35–90 °C`) & `number` (`pozadovana_teplota_kotle_ut`) | Gated by `allow_parameter_write: true`; smart offset handling in `D/N`, `EKO`, and `KAL` modes, blocked during alarms |
 | Editing main menu parameters from HA                               |   ✅   | `11` `number` + `2` `select` (`OFF / °C`) entities (`cmd/set_<param>`)   | Gated by `allow_parameter_write: true`; bounds checks, page-title lock & blink handling     |
-| Manual control / manual feeding (Section 5.3)                      |   ❌   | —                                                                        | No dedicated switches/macros for manual feeder, fan (+ speed), or CH pump control             |
+| Manual control / manual feeding (Section 5.3)                      |   ✅   | `rucni_ovladani`, `rucni_podavac`, `rucni_ventilator`, `rucni_cerpadlo`, `rucni_otacky_ventilatoru` | Opt-in `allow_manual_control: true`; real LED bits, `availability` interlocks, alarm blocking, and safe `OK` exit |
 | Weekly schedule (`KAL`, Section 9.2)                               |   ❌   | —                                                                        | Reading or editing the 24-hour × 7-day schedule (offsets + DHW/C/P pumps) is not covered      |
 | Setting boiler clock & date from HA (Section 5.7)                  |   ✅   | `odchylka_casu_kotle`, `synchronizovat_cas` button                       | Manual and auto sync with exact `:00` commit, **Waiting for :00** (`waiting_time_sync`) status, circular hour+minute lead & click dedup |
 | DHW priority (`PRIOR. Ttuv`, Section 6.2.1)                        |   ✅   | `priorita_tuv` + `priorita_tuv_nastaveni` (`switch`)                     | Live LCD indication plus read/write setting in the service menu (`allow_service_write: true`) |
@@ -171,7 +171,6 @@ Alarms and sensor faults are detected from LCD text across all screens (with gua
 ---
 
 > [!TIP]
-> **Summary (what remains from the manual):** All sensors, alarms, main menu (13/13 read & write), service menu (18/18 read, 15/18 write; 3 safety/language items intentionally read-only), exact `:00` clock sync, live Ingress panel, and Lovelace card are covered. The only remaining major items are:
-> - **Manual control / manual feeding** (Section 5.3),
+> **Summary (what remains from the manual):** All sensors, alarms, main menu (13/13 read & write), service menu (18/18 read, 15/18 write; 3 safety/language items intentionally read-only), manual control (Section 5.3), exact `:00` clock sync, live Ingress panel, and Lovelace card are covered. The only remaining major items are:
 > - **Weekly schedule `KAL`** (Section 9.2),
 > - live verification of the hardware **`ALARM` LED bit (`0x80`)** during a real alarm.

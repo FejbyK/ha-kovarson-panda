@@ -2,7 +2,12 @@
 
 from datetime import timedelta
 
-from alarms import normalize_lcd_text
+from alarms import (
+    STATUS_BIT_CH_PUMP,
+    STATUS_BIT_FAN,
+    STATUS_BIT_FEEDER,
+    normalize_lcd_text,
+)
 
 
 class PresetModeController:
@@ -1838,6 +1843,548 @@ class ServiceMenuReadController:
         return None
 
 
+class ManualControlController:
+    """Bezpečný stavový automat pro ruční ovládání kotle (podavač, ventilátor, čerpadlo ÚT, otáčky %)."""
+
+    PRESS_COUNT = 1
+    RELEASE_COUNT = 2
+    MAX_HOME_RETRIES = 3
+    MAX_RETURN_RETRIES = 4
+    MAX_EXIT_RETRIES = 3
+    MAX_FIND_STEPS = 25
+    MAX_FIND_PASSES = 2
+    MAX_FAN_STEPS = 95
+    MAX_UNCHANGED_STEPS = 2
+    MAX_REVERSALS = 1
+
+    HOME_WAIT_S = 0.6
+    FIND_WAIT_S = 1.1
+    FIND_MIN_WAIT_S = 0.4
+    ENTER_WAIT_S = 1.5
+    ENTER_SETTLE_S = 0.25
+    EXIT_WAIT_S = 1.5
+    TOGGLE_WAIT_S = 1.5
+    FAN_STEP_WAIT_S = 1.0
+    FAN_STEP_MIN_WAIT_S = 0.15
+
+    DEVICES: dict[str, tuple[str, int, str]] = {
+        "feeder": ("zap_vyp", STATUS_BIT_FEEDER, "podavač"),
+        "fan": ("zpet", STATUS_BIT_FAN, "ventilátor"),
+        "pump": ("zmena_rezimu", STATUS_BIT_CH_PUMP, "čerpadlo ÚT"),
+    }
+    DEVICE_KEYS: dict[str, str] = {
+        "feeder": "rucni_podavac",
+        "fan": "rucni_ventilator",
+        "pump": "rucni_cerpadlo",
+    }
+
+    def __init__(self) -> None:
+        self.state = "IDLE"
+        self.press_count = 0
+        self.release_count = 0
+        self.home_retries = 0
+        self.exit_retries = 0
+        self.find_steps = 0
+        self.find_passes = 0
+        self.find_same_count = 0
+        self._last_find_snap: tuple[str, str, str, str] | None = None
+        self._step_sent_at = 0.0
+        self._enter_confirmed_at: float | None = None
+        self._toggle_btn: str | None = None
+        self._toggle_bit = 0
+        self._toggle_target_on = False
+        self._toggle_label = ""
+        self.initial_pct: int | None = None
+        self.current_pct: int | None = None
+        self.target_pct: int | None = None
+        self.final_fan_pct: int | None = None
+        self._prev_step_pct: int | None = None
+        self._step_dir: str | None = None
+        self._live_candidate_pct: int | None = None
+        self._live_candidate_count = 0
+        self._confirmed_live_pct: int | None = None
+        self.fan_steps = 0
+        self.unchanged_steps = 0
+        self.reversals = 0
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+        self.last_message = ""
+        self.last_target_key: str | None = None
+
+    @property
+    def active(self) -> bool:
+        return self.state != "IDLE"
+
+    def reset(self) -> None:
+        self.state = "IDLE"
+        self.press_count = 0
+        self.release_count = 0
+        self.home_retries = 0
+        self.exit_retries = 0
+        self.find_steps = 0
+        self.find_passes = 0
+        self.find_same_count = 0
+        self._last_find_snap = None
+        self._step_sent_at = 0.0
+        self._enter_confirmed_at = None
+        self._toggle_btn = None
+        self._toggle_bit = 0
+        self._toggle_target_on = False
+        self._toggle_label = ""
+        self.initial_pct = None
+        self.current_pct = None
+        self.target_pct = None
+        self._prev_step_pct = None
+        self._step_dir = None
+        self._live_candidate_pct = None
+        self._live_candidate_count = 0
+        self._confirmed_live_pct = None
+        self.fan_steps = 0
+        self.unchanged_steps = 0
+        self.reversals = 0
+        self._outcome = "aborted"
+        self.wait_until = 0.0
+
+    def start_mode(
+        self,
+        enable: bool,
+        is_main_screen: bool,
+        stable_snapshot: tuple[str, str, str, str] | None,
+        edit_mode: bool,
+    ) -> bool:
+        self.reset()
+        self.final_fan_pct = None
+        self.last_target_key = "rucni_ovladani"
+        on_manual_page = stable_snapshot is not None and is_manual_control_page(stable_snapshot)
+        if enable:
+            if on_manual_page and edit_mode:
+                self.last_message = "ruční ovládání je již aktivní."
+                return False
+            if on_manual_page and not edit_mode:
+                self.last_message = "aktivuji ruční ovládání..."
+                self.state = "ENTER_SEND"
+            elif is_main_screen:
+                self.last_message = "hledám stránku ručního ovládání..."
+                self.state = "FIND_SEND_DOWN"
+            else:
+                self.last_message = "vracím DOMŮ před aktivací ručního ovládání..."
+                self.state = "HOME_START_SEND"
+            return True
+
+        if is_main_screen:
+            self.last_message = "ruční ovládání je již vypnuté."
+            return False
+        if edit_mode:
+            # Nikdy neposílat 'zpet' v zeleném režimu (tlačítko 'zpet' přepíná ventilátor!)
+            self.last_message = "ukončuji ruční ovládání (OK)..."
+            self.state = "EXIT_SEND_ENTER"
+        else:
+            self.last_message = "vracím na hlavní obrazovku..."
+            self._enter_return_home("done")
+        return True
+
+    def start_toggle(
+        self,
+        device: str,
+        target_on: bool,
+        in_manual_mode: bool,
+        status_byte: int,
+    ) -> bool:
+        self.reset()
+        self.final_fan_pct = None
+        info = self.DEVICES.get(device)
+        if info is None:
+            self.last_target_key = None
+            self.last_message = f"neznámé ruční zařízení '{device}'."
+            return False
+        btn_name, bit, label = info
+        self.last_target_key = self.DEVICE_KEYS[device]
+        if not in_manual_mode:
+            self.last_message = "ruční ovládání není aktivní."
+            return False
+        cur_on = bool(status_byte & bit)
+        if cur_on == bool(target_on):
+            st_txt = "zapnutý" if target_on else "vypnutý"
+            self.last_message = f"ruční {label} je již {st_txt}."
+            return False
+        self._toggle_btn = btn_name
+        self._toggle_bit = bit
+        self._toggle_target_on = bool(target_on)
+        self._toggle_label = label
+        self.last_message = f"přepínám ruční {label}..."
+        self.state = "TOGGLE_SEND"
+        return True
+
+    def start_fan_speed(
+        self,
+        target_pct: int,
+        in_manual_mode: bool,
+        status_byte: int,
+        snapshot: tuple[str, str, str, str] | None,
+    ) -> bool:
+        self.reset()
+        self.final_fan_pct = None
+        self.last_target_key = "rucni_otacky_ventilatoru"
+        if not in_manual_mode:
+            self.last_message = "ruční ovládání není aktivní."
+            return False
+        if not (status_byte & STATUS_BIT_FAN):
+            self.last_message = "ventilátor není v ručním režimu zapnutý."
+            return False
+        if not isinstance(target_pct, int) or not (10 <= target_pct <= 100):
+            self.last_message = f"cílové otáčky {target_pct} % jsou mimo rozsah 10..100 %."
+            return False
+        cur_pct = parse_manual_fan_speed(snapshot) if snapshot is not None else None
+        if cur_pct is None:
+            self.last_message = "aktuální otáčky ventilátoru se z displeje nepodařilo přečíst."
+            return False
+        self.initial_pct = cur_pct
+        self.current_pct = cur_pct
+        self.target_pct = target_pct
+        self.final_fan_pct = cur_pct
+        if cur_pct == target_pct:
+            self.last_message = f"otáčky ventilátoru jsou již {cur_pct} %."
+            return False
+        self.last_message = f"nastavuji ruční otáčky ventilátoru {cur_pct} % -> {target_pct} %..."
+        self._prepare_fan_step()
+        return True
+
+    def _prepare_fan_step(self) -> None:
+        self._prev_step_pct = self.current_pct
+        self._step_dir = "sipka_nahoru" if self.target_pct > self.current_pct else "sipka_dolu"
+        self._live_candidate_pct = None
+        self._live_candidate_count = 0
+        self._confirmed_live_pct = None
+        self.press_count = 0
+        self.state = "FAN_STEP_SEND"
+
+    def _enter_return_home(self, outcome: str) -> None:
+        self._outcome = outcome
+        self.press_count = 0
+        self.home_retries = 0
+        self.state = "RETURN_SEND_HOME"
+
+    def on_live_snapshot(self, snapshot: tuple[str, str, str, str], edit_mode: bool = True) -> None:
+        if self.state != "FAN_STEP_WAIT" or not edit_mode:
+            return
+        pct = parse_manual_fan_speed(snapshot)
+        if pct is None:
+            return
+        if self._live_candidate_pct == pct:
+            self._live_candidate_count += 1
+        else:
+            self._live_candidate_pct = pct
+            self._live_candidate_count = 1
+        if self._live_candidate_count >= 2:
+            self._confirmed_live_pct = pct
+
+    def tick(
+        self,
+        now: float,
+        is_main_screen: bool,
+        stable_snapshot: tuple[str, str, str, str] | None,
+        edit_mode: bool,
+        status_byte: int,
+    ) -> str | None:
+        if self.state == "HOME_START_WAIT":
+            if is_main_screen:
+                self.press_count = 0
+                self.state = "FIND_SEND_DOWN"
+                return None
+            if now >= self.wait_until:
+                if edit_mode:
+                    self.last_message = "neočekávaný editační režim před vstupem do ručního ovládání — ruším."
+                    self.reset()
+                    return "aborted"
+                if self.home_retries < self.MAX_HOME_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "HOME_START_SEND"
+                    return None
+                self.last_message = "nepodařilo se vrátit na hlavní obrazovku před aktivací ručního ovládání."
+                self.reset()
+                return "aborted"
+            return None
+
+        elif self.state == "FIND_WAIT_PAGE":
+            on_manual_page = stable_snapshot is not None and is_manual_control_page(stable_snapshot)
+            if edit_mode and not on_manual_page:
+                self.last_message = "neočekávaný editační režim při hledání ručního ovládání — ruším."
+                self.reset()
+                return "aborted"
+            early_ready = (
+                stable_snapshot is not None
+                and stable_snapshot != self._last_find_snap
+                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+            )
+            if not (now >= self.wait_until or early_ready):
+                return None
+
+            if on_manual_page:
+                if edit_mode:
+                    self.last_message = "ruční ovládání aktivováno."
+                    self.reset()
+                    return "done"
+                self.press_count = 0
+                self.state = "ENTER_SEND"
+                return None
+
+            if stable_snapshot is not None and stable_snapshot == self._last_find_snap:
+                self.find_same_count += 1
+            elif stable_snapshot is not None:
+                self.find_same_count = 0
+                self._last_find_snap = stable_snapshot
+                self.find_steps += 1
+            else:
+                self.find_same_count += 1
+
+            if self.find_steps > 1 and is_main_screen:
+                if self.find_passes + 1 < self.MAX_FIND_PASSES:
+                    self.find_passes += 1
+                    self.find_steps = 0
+                    self.find_same_count = 0
+                    self._last_find_snap = stable_snapshot
+                    self.press_count = 0
+                    self.state = "FIND_SEND_DOWN"
+                    return None
+                self.last_message = (
+                    f"stránka ručního ovládání nebyla nalezena ({self.find_passes + 1} průchody)."
+                )
+                self.reset()
+                return "aborted"
+
+            if self.find_same_count >= 3 or self.find_steps >= self.MAX_FIND_STEPS:
+                self.last_message = f"stránka ručního ovládání nebyla nalezena ({self.find_steps} stránek)."
+                if is_main_screen:
+                    self.reset()
+                    return "aborted"
+                self._enter_return_home("aborted")
+                return None
+
+            self.press_count = 0
+            self.state = "FIND_SEND_DOWN"
+            return None
+
+        elif self.state == "ENTER_WAIT":
+            if edit_mode and (stable_snapshot is None or is_manual_control_page(stable_snapshot)):
+                if self._enter_confirmed_at is None:
+                    self._enter_confirmed_at = now
+                if now >= self._enter_confirmed_at + self.ENTER_SETTLE_S:
+                    self.last_message = "ruční ovládání aktivováno."
+                    self.reset()
+                    return "done"
+                return None
+            if self._enter_confirmed_at is None and now >= self.wait_until:
+                self.last_message = "nepodařilo se aktivovat ruční ovládání (ENTER neaktivoval režim)."
+                self._enter_return_home("aborted")
+            return None
+
+        elif self.state == "EXIT_WAIT_ENTER":
+            if not edit_mode:
+                self.last_message = "ruční ovládání ukončeno."
+                if is_main_screen:
+                    self.reset()
+                    return "done"
+                self._enter_return_home("done")
+                return None
+            if now >= self.wait_until:
+                if self.exit_retries < self.MAX_EXIT_RETRIES:
+                    self.exit_retries += 1
+                    self.press_count = 0
+                    self.state = "EXIT_SEND_ENTER"
+                    return None
+                # Nikdy neposílat 'zpet', dokud je aktivní edit_mode!
+                self.last_message = "nepodařilo se ukončit ruční ovládání (režim zůstal aktivní)."
+                self.reset()
+                return "aborted"
+            return None
+
+        elif self.state == "RETURN_WAIT_HOME":
+            if is_main_screen:
+                outcome = self._outcome
+                self.reset()
+                return outcome
+            if now >= self.wait_until:
+                if edit_mode:
+                    self.last_message = "ruční ovládání zůstalo aktivní při návratu domů."
+                    self.reset()
+                    return "aborted"
+                if self.home_retries < self.MAX_RETURN_RETRIES:
+                    self.home_retries += 1
+                    self.press_count = 0
+                    self.state = "RETURN_SEND_HOME"
+                    return None
+                outcome = self._outcome
+                self.reset()
+                return outcome
+            return None
+
+        elif self.state == "TOGGLE_WAIT":
+            if not edit_mode or (stable_snapshot is not None and not is_manual_control_page(stable_snapshot)):
+                self.last_message = "ruční ovládání bylo ukončeno během přepínání."
+                self.reset()
+                return "aborted"
+            if bool(status_byte & self._toggle_bit) == self._toggle_target_on:
+                st_txt = "zapnut" if self._toggle_target_on else "vypnut"
+                self.last_message = f"ruční {self._toggle_label} {st_txt}."
+                self.reset()
+                return "done"
+            if now >= self.wait_until:
+                self.last_message = f"ruční {self._toggle_label} nereagoval na přepnutí."
+                self.reset()
+                return "aborted"
+            return None
+
+        elif self.state == "FAN_STEP_WAIT":
+            if (
+                not edit_mode
+                or not (status_byte & STATUS_BIT_FAN)
+                or (stable_snapshot is not None and not is_manual_control_page(stable_snapshot))
+            ):
+                self.last_message = "ventilátor nebo ruční ovládání bylo vypnuto během změny otáček."
+                self.reset()
+                return "aborted"
+            if (
+                self._confirmed_live_pct is not None
+                and self._confirmed_live_pct != self._prev_step_pct
+                and now >= self._step_sent_at + self.FAN_STEP_MIN_WAIT_S
+            ):
+                new_pct = self._confirmed_live_pct
+                self.current_pct = new_pct
+                self.final_fan_pct = new_pct
+                self.unchanged_steps = 0
+                if new_pct == self.target_pct:
+                    self.last_message = f"ruční otáčky ventilátoru nastaveny na {new_pct} %."
+                    self.reset()
+                    return "done"
+                crossed = (
+                    (self._step_dir == "sipka_nahoru" and new_pct > self.target_pct)
+                    or (self._step_dir == "sipka_dolu" and new_pct < self.target_pct)
+                )
+                if crossed:
+                    self.reversals += 1
+                    if self.reversals > self.MAX_REVERSALS:
+                        self.last_message = f"ruční otáčky ventilátoru nastaveny na {new_pct} %."
+                        self.reset()
+                        return "done"
+                if self.fan_steps >= self.MAX_FAN_STEPS:
+                    self.last_message = f"dosažen limit kroků, otáčky ventilátoru jsou {new_pct} %."
+                    self.reset()
+                    return "done"
+                self._prepare_fan_step()
+                return None
+
+            if now >= self.wait_until:
+                self.unchanged_steps += 1
+                if self.unchanged_steps >= self.MAX_UNCHANGED_STEPS:
+                    self.final_fan_pct = self.current_pct
+                    self.last_message = f"dosažen limit otáček ventilátoru ({self.current_pct} %)."
+                    self.reset()
+                    return "done"
+                self._prepare_fan_step()
+            return None
+
+        return None
+
+    def next_tx_action(self, now: float) -> tuple[str, bool] | None:
+        if self.state == "HOME_START_SEND":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "HOME_START_RELEASE"
+            return ("zpet", True)
+        if self.state == "HOME_START_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "HOME_START_WAIT"
+            return ("idle", False)
+
+        if self.state == "FIND_SEND_DOWN":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "FIND_RELEASE_DOWN"
+            return ("sipka_dolu", True)
+        if self.state == "FIND_RELEASE_DOWN":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._step_sent_at = now
+                self.wait_until = now + self.FIND_WAIT_S
+                self.state = "FIND_WAIT_PAGE"
+            return ("idle", False)
+
+        if self.state == "ENTER_SEND":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "ENTER_RELEASE"
+            return ("enter", True)
+        if self.state == "ENTER_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self._enter_confirmed_at = None
+                self.wait_until = now + self.ENTER_WAIT_S
+                self.state = "ENTER_WAIT"
+            return ("idle", False)
+
+        if self.state == "EXIT_SEND_ENTER":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "EXIT_RELEASE_ENTER"
+            return ("enter", True)
+        if self.state == "EXIT_RELEASE_ENTER":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.EXIT_WAIT_S
+                self.state = "EXIT_WAIT_ENTER"
+            return ("idle", False)
+
+        if self.state == "RETURN_SEND_HOME":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "RETURN_RELEASE_HOME"
+            return ("zpet", True)
+        if self.state == "RETURN_RELEASE_HOME":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.HOME_WAIT_S
+                self.state = "RETURN_WAIT_HOME"
+            return ("idle", False)
+
+        if self.state == "TOGGLE_SEND":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "TOGGLE_RELEASE"
+            return (self._toggle_btn, True)
+        if self.state == "TOGGLE_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.wait_until = now + self.TOGGLE_WAIT_S
+                self.state = "TOGGLE_WAIT"
+            return ("idle", False)
+
+        if self.state == "FAN_STEP_SEND":
+            self.press_count += 1
+            if self.press_count >= self.PRESS_COUNT:
+                self.release_count = 0
+                self.state = "FAN_STEP_RELEASE"
+            return (self._step_dir, True)
+        if self.state == "FAN_STEP_RELEASE":
+            self.release_count += 1
+            if self.release_count >= self.RELEASE_COUNT:
+                self.fan_steps += 1
+                self._step_sent_at = now
+                self.wait_until = now + self.FAN_STEP_WAIT_S
+                self.state = "FAN_STEP_WAIT"
+            return ("idle", False)
+
+        return None
+
+
 from boiler_logic import (  # noqa: E402
     DAY_KEYS_ORDER,
     MENU_SEARCH_UP_PARAMS,
@@ -1848,9 +2395,11 @@ from boiler_logic import (  # noqa: E402
     extract_editable_param_value,
     extract_numeric_param_value,
     get_writable_param_spec,
+    is_manual_control_page,
     is_pin_prompt_page,
     is_service_menu_page,
     is_time_setup_page,
+    parse_manual_fan_speed,
     parse_menu_values,
     parse_time_field,
 )

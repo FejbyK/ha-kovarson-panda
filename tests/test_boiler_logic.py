@@ -13,8 +13,10 @@ from boiler_logic import (
     format_lcd_preview,
     is_boiler_heating_state,
     is_boiler_off_state,
+    is_manual_control_page,
     is_pin_prompt_page,
     is_service_menu_page,
+    parse_manual_fan_speed,
     parse_menu_values,
     parse_time_field,
     resolve_climate_target_write,
@@ -453,6 +455,26 @@ class TestBoilerLogic(unittest.TestCase):
         self.assertTrue(is_pin_prompt_page(("", "", "", "0000")))
         self.assertFalse(is_pin_prompt_page(("Jazyk", "", "", "cesky")))
         self.assertFalse(is_pin_prompt_page(("Maximalni", "vykon", "ventilatoru", "45")))
+
+    def test_manual_control_page_and_fan_speed(self):
+        for snap in (
+            ("Rucni", "ovladani", "50%", ""),
+            ("Rucni", "ovladani", "", ""),
+            ("Ruční", "podávání", "25%", ""),
+            ("Reczne", "sterowanie", "40%", ""),
+            ("Manual", "control", "60%", ""),
+            ("Handbetrieb", "", "30%", ""),
+        ):
+            with self.subTest(snap=snap):
+                self.assertTrue(is_manual_control_page(snap))
+        self.assertFalse(is_manual_control_page(("Servisni", "nastaveni", "12-11-2015", "v2.22c")))
+        self.assertFalse(is_manual_control_page(("Otacky", "ventilatoru", "", "45%")))
+
+        self.assertEqual(parse_manual_fan_speed(("Rucni", "ovladani", "50%", "")), 50)
+        self.assertEqual(parse_manual_fan_speed(("Rucni", "ovladani", "49%", "")), 49)
+        self.assertEqual(parse_manual_fan_speed(("Rucni", "ovladani", "", "35%")), 35)
+        self.assertIsNone(parse_manual_fan_speed(("Rucni", "ovladani", "", "")))
+        self.assertIsNone(parse_manual_fan_speed(("Otacky", "ventilatoru", "", "45%")))
 
 
 if __name__ == "__main__":

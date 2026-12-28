@@ -48,6 +48,12 @@ Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na t
   - *Spalování a regulace:* `hystereze`, `maximalni_vykon_ventilatoru`, `minimalni_vykon_ventilatoru`,
     `minimalni_teplota`, `doba_topeni`, `doba_uhasinani`, `doba_presypavani_paliva`, `cas_nedostatku_paliva`.
   - *Pouze pro čtení:* `teplota_podavace_alarm`, `maximalni_teplota`, `servis_jazyk`.
+- **Ruční ovládání (`allow_manual_control`)**: Ve výchozím nastavení (`false`) je zakázáno a skryto. Po zapnutí
+  zpřístupní `switch` **Ruční ovládání** (`rucni_ovladani`), 3 podmíněné přepínače (**Ruční podavač** `zap_vyp`,
+  **Ruční ventilátor** `BACK`, **Ruční čerpadlo ÚT** `Režim`) a `number` **Ruční otáčky ventilátoru** (`10–100 %`,
+  dostupné jen při běžícím ventilátoru v ručním režimu). Aktivace i zapínání výstupů je blokováno při alarmu kotle,
+  během aktivního ručního režimu jsou pozastavena všechna automatická makra i běžné navigační příkazy a ukončení vždy
+  probíhá bezpečně přes `OK` (nikdy neposílá `BACK` v aktivním zeleném režimu).
 - **Entita bojleru TUV (`enable_water_heater`) a vlastní název čidla (`tuv_sensor_name`)**: Volba `enable_water_heater`
   je ve výchozím nastavení vypnutá (`false`), aby nepřidávala nežádoucí entitu uživatelům, kteří vstup TUV používají
   jinak (např. na měření teploty vody v radiátorech). V `tuv_sensor_name` lze navíc zadat vlastní zobrazovaný název

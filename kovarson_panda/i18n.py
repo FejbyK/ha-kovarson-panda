@@ -152,6 +152,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Čekání na :00",
             "syncing_time":   "Synchronizace času",
             "button_press":   "Stisk tlačítka",
+            "manual_control": "Ruční ovládání",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Ruční ovládání",
+            "rucni_podavac":            "Ruční podavač",
+            "rucni_ventilator":         "Ruční ventilátor",
+            "rucni_cerpadlo":           "Ruční čerpadlo ÚT",
+            "rucni_otacky_ventilatoru": "Ruční otáčky ventilátoru",
         },
     },
     "sk": {
@@ -282,6 +290,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Čakanie na :00",
             "syncing_time":   "Synchronizácia času",
             "button_press":   "Stlačenie tlačidla",
+            "manual_control": "Ručné ovládanie",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Ručné ovládanie",
+            "rucni_podavac":            "Ručný podávač",
+            "rucni_ventilator":         "Ručný ventilátor",
+            "rucni_cerpadlo":           "Ručné čerpadlo ÚK",
+            "rucni_otacky_ventilatoru": "Ručné otáčky ventilátora",
         },
     },
     "en": {
@@ -412,6 +428,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Waiting for :00",
             "syncing_time":   "Syncing clock",
             "button_press":   "Pressing button",
+            "manual_control": "Manual control",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Manual control",
+            "rucni_podavac":            "Manual feeder",
+            "rucni_ventilator":         "Manual fan",
+            "rucni_cerpadlo":           "Manual CH pump",
+            "rucni_otacky_ventilatoru": "Manual fan speed",
         },
     },
     "pl": {
@@ -542,6 +566,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Oczekiwanie na :00",
             "syncing_time":   "Synchronizacja czasu",
             "button_press":   "Naciśnięcie przycisku",
+            "manual_control": "Sterowanie ręczne",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Sterowanie ręczne",
+            "rucni_podavac":            "Ręczny podajnik",
+            "rucni_ventilator":         "Ręczny wentylator",
+            "rucni_cerpadlo":           "Ręczna pompa CO",
+            "rucni_otacky_ventilatoru": "Ręczne obroty wentylatora",
         },
     },
     "de": {
@@ -672,6 +704,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Warten auf :00",
             "syncing_time":   "Uhrzeit synchronisieren",
             "button_press":   "Tastendruck",
+            "manual_control": "Handbetrieb",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Handbetrieb",
+            "rucni_podavac":            "Förderer (manuell)",
+            "rucni_ventilator":         "Gebläse (manuell)",
+            "rucni_cerpadlo":           "Heizungspumpe (manuell)",
+            "rucni_otacky_ventilatoru": "Gebläsedrehzahl (manuell)",
         },
     },
     "hu": {
@@ -802,6 +842,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Várakozás :00-ra",
             "syncing_time":   "Óra szinkronizálása",
             "button_press":   "Gombnyomás",
+            "manual_control": "Kézi vezérlés",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Kézi vezérlés",
+            "rucni_podavac":            "Kézi adagoló",
+            "rucni_ventilator":         "Kézi ventilátor",
+            "rucni_cerpadlo":           "Kézi fűtési szivattyú",
+            "rucni_otacky_ventilatoru": "Kézi ventilátor fordulatszám",
         },
     },
     "ru": {
@@ -932,6 +980,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Ожидание :00",
             "syncing_time":   "Синхронизация часов",
             "button_press":   "Нажатие кнопки",
+            "manual_control": "Ручное управление",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Ручное управление",
+            "rucni_podavac":            "Ручной шнек",
+            "rucni_ventilator":         "Ручной вентилятор",
+            "rucni_cerpadlo":           "Ручной насос ЦО",
+            "rucni_otacky_ventilatoru": "Обороты вентилятора (ручн.)",
         },
     },
     "uk": {
@@ -1062,6 +1118,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Очікування :00",
             "syncing_time":   "Синхронізація часу",
             "button_press":   "Натискання кнопки",
+            "manual_control": "Ручне керування",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Ручне керування",
+            "rucni_podavac":            "Ручний шнек",
+            "rucni_ventilator":         "Ручний вентилятор",
+            "rucni_cerpadlo":           "Ручний насос ЦО",
+            "rucni_otacky_ventilatoru": "Оберти вентилятора (ручн.)",
         },
     },
     "it": {
@@ -1192,6 +1256,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Attesa :00",
             "syncing_time":   "Sincronizzazione orologio",
             "button_press":   "Pressione pulsante",
+            "manual_control": "Controllo manuale",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Controllo manuale",
+            "rucni_podavac":            "Coclea manuale",
+            "rucni_ventilator":         "Ventilatore manuale",
+            "rucni_cerpadlo":           "Pompa riscaldamento manuale",
+            "rucni_otacky_ventilatoru": "Velocità ventilatore manuale",
         },
     },
     "fr": {
@@ -1322,6 +1394,14 @@ TRANSLATIONS = {
             "waiting_time_sync": "Attente de :00",
             "syncing_time":   "Synchronisation de l'horloge",
             "button_press":   "Appui sur un bouton",
+            "manual_control": "Contrôle manuel",
+        },
+        "manual_controls": {
+            "rucni_ovladani":           "Contrôle manuel",
+            "rucni_podavac":            "Vis manuelle",
+            "rucni_ventilator":         "Ventilateur manuel",
+            "rucni_cerpadlo":           "Pompe chauffage manuelle",
+            "rucni_otacky_ventilatoru": "Vitesse ventilateur manuelle",
         },
     },
 }

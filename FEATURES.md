@@ -61,7 +61,7 @@
 | Přepínání pracovního režimu (`NOR` / `D/N` / `EKO` / `KAL` / `TERM`) |  ✅  | Tlačítko `zmena_rezimu` i `climate` (`preset_mode`)                    | Přímý výběr režimu (`cmd/preset_mode`) automaticky dokliká na požadovaný režim včetně detekce nedostupného režimu        |
 | Nastavení požadované teploty kotle (`Tzad`) přímo z HA               |  ✅  | `climate` (`+/-`, `35–90 °C`) i `number` (`pozadovana_teplota_kotle_ut`) | Gated volbou `allow_parameter_write: true`; chytrá práce s korekcemi v režimech `D/N`, `EKO` a `KAL`, blokace při alarmu |
 | Úprava parametrů hlavního menu přímo z HA                            |  ✅  | `11` `number` + `2` `select` (`VYP / °C`) entit (`cmd/set_<param>`)      | Gated volbou `allow_parameter_write: true`; kontrola mezí, titulku stránky i blikající editace                        |
-| Ruční ovládání / podávání (kap. 5.3)                                 |  ❌  | —                                                                        | Chybí dedikované přepínače/makro pro ruční spuštění podavače, ventilátoru (+ otáček) a čerpadla ÚT                       |
+| Ruční ovládání / podávání (kap. 5.3)                                 |  ✅  | `rucni_ovladani`, `rucni_podavac`, `rucni_ventilator`, `rucni_cerpadlo`, `rucni_otacky_ventilatoru` | Opt-in `allow_manual_control: true`; reálné bity LED, `availability` zámky, blokace při alarmu a ukončení přes `OK` |
 | Nastavení týdenního kalendáře (`KAL`, kap. 9.2)                      |  ❌  | —                                                                        | Čtení ani úprava 24hodinového programu na 7 dní (korekce + čerpadla TUV/C/P) není pokryta                                |
 | Nastavení hodin a data kotle z HA (kap. 5.7)                         |  ✅  | `odchylka_casu_kotle`, tlačítko `synchronizovat_cas`                     | Ruční i auto sync s přesným uložením na `:00`, stav **Čekání na :00** (`waiting_time_sync`), kruhový odhad předstihu i deduplikace kliknutí |
 | Priorita TUV (`PRIOR. Ttuv`, kap. 6.2.1)                             |  ✅  | `priorita_tuv` + `priorita_tuv_nastaveni` (`switch`)                     | Živá indikace aktivní priority TUV na displeji i čtení/zápis nastavení v servisním menu (`allow_service_write: true`)    |
@@ -170,7 +170,6 @@ Alarmy a poruchy čidel se detekují z textu LCD displeje napříč všemi obraz
 ---
 
 > [!TIP]
-> **Shrnutí (co zbývá z manuálu):** V podstatě už jsou pokryty všechny senzory, alarmy, hlavní menu (13/13 čtení i zápis), servisní menu (18/18 čtení, 15/18 zápis; 3 bezpečnostní/jazykové položky záměrně jen pro čtení), synchronizace času na `:00`, živý panel i Lovelace karta. Ze zásadních funkcí zbývají pouze:
-> - **Ruční ovládání / podávání** (kap. 5.3),
+> **Shrnutí (co zbývá z manuálu):** V podstatě už jsou pokryty všechny senzory, alarmy, hlavní menu (13/13 čtení i zápis), servisní menu (18/18 čtení, 15/18 zápis; 3 bezpečnostní/jazykové položky záměrně jen pro čtení), ruční ovládání (kap. 5.3), synchronizace času na `:00`, živý panel i Lovelace karta. Ze zásadních funkcí zbývají pouze:
 > - **Týdenní kalendář `KAL`** (kap. 9.2),
 > - živé potvrzení hardwarového bitu **`ALARM` LED (`0x80`)** při skutečném alarmu.

@@ -6,7 +6,12 @@ import unittest
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kovarson_panda")))
 
 from i18n import TRANSLATIONS
-from state_machine import ParameterWriteController, ServiceMenuReadController, TimeSyncController
+from state_machine import (
+    ManualControlController,
+    ParameterWriteController,
+    ServiceMenuReadController,
+    TimeSyncController,
+)
 
 
 def _press_tx(ctrl, t: float, expected_btn: str):
@@ -988,6 +993,92 @@ class TestServiceMenuReadController(unittest.TestCase):
         self.assertIn("editační režim", ctrl.last_message)
         _press_tx(ctrl, 3.0, "zpet")
         self.assertEqual(ctrl.tick(3.4, True, main_page), "aborted")
+
+
+class TestManualControlController(unittest.TestCase):
+    def test_enter_manual_mode_from_main_with_settle(self):
+        ctrl = ManualControlController()
+        main_page = ("11:16   D/N", "", "Tzad = 65°C", "Regulace")
+        manual_idle = ("Rucni", "ovladani", "50%", "")
+        self.assertTrue(ctrl.start_mode(True, is_main_screen=True, stable_snapshot=main_page, edit_mode=False))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, ("", "Kalendar", "", ""), False, 0x06))
+        _press_tx(ctrl, 1.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(1.8, False, manual_idle, False, 0x06))
+        self.assertEqual(ctrl.state, "ENTER_SEND")
+        _press_tx(ctrl, 2.0, "enter")
+        # Wait for edit_mode=True and 0.25 s settle so status_byte drops to 0x00
+        self.assertIsNone(ctrl.tick(2.4, False, manual_idle, True, 0x06))
+        self.assertIsNone(ctrl.tick(2.5, False, ("Rucni", "ovladani", "", ""), True, 0x00))
+        self.assertEqual(ctrl.tick(2.7, False, ("Rucni", "ovladani", "", ""), True, 0x00), "done")
+        self.assertFalse(ctrl.active)
+
+    def test_exit_never_sends_zpet_while_edit_mode_true(self):
+        ctrl = ManualControlController()
+        manual_active = ("Rucni", "ovladani", "50%", "")
+        main_page = ("11:16   D/N", "", "Tzad = 65°C", "Regulace")
+        self.assertTrue(ctrl.start_mode(False, is_main_screen=False, stable_snapshot=manual_active, edit_mode=True))
+        _press_tx(ctrl, 0.0, "enter")
+        # Still in edit mode past timeout -> retries 'enter', NEVER 'zpet'
+        self.assertIsNone(ctrl.tick(1.8, False, manual_active, True, 0x03))
+        self.assertEqual(ctrl.state, "EXIT_SEND_ENTER")
+        _press_tx(ctrl, 2.0, "enter")
+        # Exits green mode -> now safe to send 'zpet' back to main screen
+        self.assertIsNone(ctrl.tick(2.4, False, manual_active, False, 0x06))
+        self.assertEqual(ctrl.state, "RETURN_SEND_HOME")
+        _press_tx(ctrl, 2.5, "zpet")
+        self.assertEqual(ctrl.tick(2.9, True, main_page, False, 0x06), "done")
+
+    def test_toggle_all_three_devices_and_guards(self):
+        ctrl = ManualControlController()
+        # Reject when manual mode is inactive
+        self.assertFalse(ctrl.start_toggle("feeder", True, in_manual_mode=False, status_byte=0x00))
+        # No-op when already ON
+        self.assertFalse(ctrl.start_toggle("feeder", True, in_manual_mode=True, status_byte=0x01))
+
+        for dev, btn, bit in (
+            ("feeder", "zap_vyp", 0x01),
+            ("fan", "zpet", 0x02),
+            ("pump", "zmena_rezimu", 0x04),
+        ):
+            with self.subTest(dev=dev):
+                self.assertTrue(ctrl.start_toggle(dev, True, in_manual_mode=True, status_byte=0x00))
+                _press_tx(ctrl, 0.0, btn)
+                self.assertIsNone(ctrl.tick(0.3, False, ("Rucni", "ovladani", "", ""), True, 0x00))
+                self.assertEqual(ctrl.tick(0.4, False, ("Rucni", "ovladani", "", ""), True, bit), "done")
+
+                self.assertTrue(ctrl.start_toggle(dev, False, in_manual_mode=True, status_byte=bit))
+                _press_tx(ctrl, 1.0, btn)
+                self.assertEqual(ctrl.tick(1.3, False, ("Rucni", "ovladani", "", ""), True, 0x00), "done")
+
+    def test_fan_speed_stepping_cap_and_safety_abort(self):
+        ctrl = ManualControlController()
+        snap_50 = ("Rucni", "ovladani", "50%", "")
+        # Step down 50 -> 48
+        self.assertTrue(ctrl.start_fan_speed(48, in_manual_mode=True, status_byte=0x02, snapshot=snap_50))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        ctrl.on_live_snapshot(("Rucni", "ovladani", "49%", ""), edit_mode=True)
+        ctrl.on_live_snapshot(("Rucni", "ovladani", "49%", ""), edit_mode=True)
+        self.assertIsNone(ctrl.tick(0.4, False, snap_50, True, 0x02))
+        _press_tx(ctrl, 0.5, "sipka_dolu")
+        ctrl.on_live_snapshot(("Rucni", "ovladani", "48%", ""), edit_mode=True)
+        ctrl.on_live_snapshot(("Rucni", "ovladani", "48%", ""), edit_mode=True)
+        self.assertEqual(ctrl.tick(0.9, False, ("Rucni", "ovladani", "49%", ""), True, 0x02), "done")
+        self.assertEqual(ctrl.final_fan_pct, 48)
+
+        # Hardware cap at 50% (requesting 60%) stops cleanly with final_fan_pct == 50
+        self.assertTrue(ctrl.start_fan_speed(60, in_manual_mode=True, status_byte=0x02, snapshot=snap_50))
+        _press_tx(ctrl, 1.0, "sipka_nahoru")
+        self.assertIsNone(ctrl.tick(2.3, False, snap_50, True, 0x02))
+        _press_tx(ctrl, 2.4, "sipka_nahoru")
+        self.assertEqual(ctrl.tick(3.7, False, snap_50, True, 0x02), "done")
+        self.assertEqual(ctrl.final_fan_pct, 50)
+        self.assertIn("limit", ctrl.last_message)
+
+        # Abort immediately if fan turns off mid-step
+        self.assertTrue(ctrl.start_fan_speed(45, in_manual_mode=True, status_byte=0x02, snapshot=snap_50))
+        _press_tx(ctrl, 4.0, "sipka_dolu")
+        self.assertEqual(ctrl.tick(4.4, False, ("Rucni", "ovladani", "", ""), True, 0x00), "aborted")
 
 
 if __name__ == "__main__":

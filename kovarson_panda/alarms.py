@@ -35,6 +35,8 @@ _MENU_TITLE_SUBSTRINGS = (
     # CS / SK
     "servisni nastaveni",
     "nastaveni casu",
+    "rucni ovladani",
+    "rucni podavani",
     "otacky ventilatoru",
     "doba prestavky",
     "doba profouknuti",
@@ -69,6 +71,7 @@ _MENU_TITLE_SUBSTRINGS = (
     # PL
     "ustawienia serwisowe",
     "ustawienie czasu",
+    "reczne sterowanie",
     "obroty wentylatora",
     "czas podawania",
     "przerwa podawania",
@@ -86,6 +89,7 @@ _MENU_TITLE_SUBSTRINGS = (
     # EN
     "service settings",
     "time settings",
+    "manual control",
     "fan speed",
     "feed time",
     "feed pause",
@@ -100,6 +104,7 @@ _MENU_TITLE_SUBSTRINGS = (
     # DE
     "serviceeinstellung",
     "zeiteinstellung",
+    "handbetrieb",
     "geblasedrehzahl",
     "forderzeit",
     "solltemperatur",

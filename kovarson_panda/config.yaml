@@ -1,6 +1,6 @@
 name: "Kovarson Panda"
 description: "RS485 to MQTT bridge for the Kovarson Panda"
-version: "1.13.3"
+version: "1.14.0"
 slug: "kovarson_panda"
 url: "https://github.com/FejbyK/ha-kovarson-panda"
 init: false
@@ -40,6 +40,7 @@ options:
   allow_raw_buttons: false
   allow_parameter_write: false
   allow_service_write: false
+  allow_manual_control: false
   enable_water_heater: false
   tuv_sensor_name: ""
   enable_web_ui: true
@@ -65,6 +66,7 @@ schema:
   allow_raw_buttons: bool
   allow_parameter_write: bool
   allow_service_write: bool
+  allow_manual_control: bool
   enable_water_heater: bool
   tuv_sensor_name: str?
   enable_web_ui: bool

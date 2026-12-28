@@ -1,3 +1,12 @@
+## 1.14.0
+
+- **Plné ruční ovládání kotle (`ManualControlController`, kap. 5.3)**: pod novou opt-in volbou **`allow_manual_control: false`** (ve všech 10 jazycích) zpřístupní 5 entit pro roztápění a servis přímo z Home Assistantu podle skutečného chování firmwaru `v2.22c`:
+  - `switch` **Ruční ovládání** (`rucni_ovladani`, `cmd/manual_mode`): najde stránku `Rucni ovladani`, aktivuje zelený režim přes `OK` a po dokončení jej ukončí opět přes **`OK`** (nikdy neposílá `BACK` v aktivním zeleném režimu, protože `BACK` přepíná ventilátor!).
+  - `switch` **Ruční podavač** (`rucni_podavac`, `zap_vyp` / bit `0x01`), **Ruční ventilátor** (`rucni_ventilator`, `zpet` / bit `0x02`), **Ruční čerpadlo ÚT** (`rucni_cerpadlo`, `zmena_rezimu` / bit `0x04`): stav čtený přímo ze skutečných LED bitů kotle, v HA automaticky znepřístupněny (`availability_mode: all`), pokud není aktivní ruční režim.
+  - `number` **Ruční otáčky ventilátoru** (`rucni_otacky_ventilatoru`, `10–100 %`, `sipka_nahoru` / `sipka_dolu`): dostupné jen při zapnutém ventilátoru v ručním režimu, s ověřením každého kroku na LCD a bezpečným zastavením při dosažení hardwarového limitu kotle.
+- **Bezpečnostní pojistky ručního režimu**: blokace aktivace a zapínání zařízení při aktivním alarmu kotle, zákaz ne-manuálních navigačních maker (`climate`, zápisy parametrů, synchronizace času, čtení teplot/parametrů/servisu) během ručního režimu, automatické pozastavení všech 3 pozadí auto-maker, živá synchronizace při ovládání na fyzickém/virtuálním panelu a přeskočení `5 s` ochranné prodlevy tlačítka `zap_vyp` během ručního podávání (okamžité zastavení podavače).
+- Přidána ochrana proti falešným alarmům pro obrazovky `Rucni ovladani` v `alarms.py` (`cs`/`sk`/`pl`/`en`/`de`) a aktualizovány `FEATURES.md`, `FEATURES.en.md` i `DOCS.md`.
+
 ## 1.13.3
 
 - **Výběr `VYP` i teploty (`select`) u všech 7 teplotních parametrů čerpadel**: parametry s podporou `VYP` v jednotkách `°C` (2 v hlavním menu: `teplota_zapnuti_cerpadla_ut`, `teplota_vypnuti_cerpadla_tuv`; 5 v servisním menu: zapínací/vypínací teploty čerpadel TUV, podlahovky a cirkulace) jsou nyní v Home Assistantu vystaveny jako konfigurační entity typu **`select`** s volbami `[VYP, min °C, …, max °C]` (lokalizovaný štítek `VYP` ve všech 10 jazycích). Staré `number` discovery topicy se automaticky mažou při startu, `water_heater` nadále používá `teplota_vypnuti_cerpadla_tuv_num`, a příkaz `cmd/set_<param>` přijímá jak `"35 °C"`, `"35°C"`, `"35"`, tak `"0"` i všechny lokalizované `VYP` tokeny.

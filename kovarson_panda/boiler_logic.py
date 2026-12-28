@@ -229,6 +229,15 @@ def _is_service_menu(title: str) -> bool:
     )
 
 
+def _is_manual_control(title: str) -> bool:
+    return (
+        ("rucni" in title and ("ovladan" in title or "podav" in title))
+        or ("reczn" in title and ("sterow" in title or "podaw" in title))
+        or ("manual" in title and ("control" in title or "feed" in title))
+        or ("handbetrieb" in title or ("manuell" in title and ("steuer" in title or "betrieb" in title)))
+    )
+
+
 def _is_controller_shutoff(title: str) -> bool:
     return (
         ("teplot" in title and "vypnut" in title and "regulat" in title)
@@ -766,6 +775,24 @@ def is_time_setup_page(snapshot: tuple[str, str, str, str]) -> bool:
 def is_service_menu_page(snapshot: tuple[str, str, str, str]) -> bool:
     """Zjistí, zda je zobrazena vstupní obrazovka servisního nastavení."""
     return _is_service_menu(normalize_lcd_text(" ".join(snapshot[:3])))
+
+
+def is_manual_control_page(snapshot: tuple[str, str, str, str]) -> bool:
+    """Zjistí, zda je zobrazena obrazovka ručního ovládání."""
+    return _is_manual_control(normalize_lcd_text(" ".join(snapshot[:2])))
+
+
+def parse_manual_fan_speed(snapshot: tuple[str, str, str, str]) -> int | None:
+    """Načte aktuální otáčky ventilátoru (%) na obrazovce ručního ovládání."""
+    if not is_manual_control_page(snapshot):
+        return None
+    for cell in (snapshot[2], snapshot[3]):
+        m = re.search(r"(\d{1,3})\s*%", cell)
+        if m:
+            val = int(m.group(1))
+            if 0 <= val <= 100:
+                return val
+    return None
 
 
 _PIN_KEYWORD_RE = re.compile(r"\b(?:pin|kod|code|heslo|haslo|pass|password)\b")

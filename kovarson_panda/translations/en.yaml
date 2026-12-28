@@ -56,6 +56,9 @@ configuration:
   allow_service_write:
     name: Allow writing service menu parameters from HA
     description: Enables writing 15 service menu parameters (14 number and 1 switch entities). Safety limits (Feeder alarm temperature, Maximum temperature) and Language always remain read-only.
+  allow_manual_control:
+    name: Allow manual boiler control from HA
+    description: Exposes entities to enter manual control mode and directly toggle the feeder, fan (+ speed %), and CH pump. Use carefully during ignition/service (disabled by default).
   enable_water_heater:
     name: Create DHW water_heater entity
     description: Enables the native water_heater entity for the DHW sensor and pump. Leave disabled if the DHW sensor input is used for another purpose (e.g. radiator water).

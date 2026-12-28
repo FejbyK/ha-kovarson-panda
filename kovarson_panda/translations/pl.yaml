@@ -56,6 +56,9 @@ configuration:
   allow_service_write:
     name: Zezwól na zapis parametrów serwisowych z HA
     description: Włącza zapis 15 parametrów z menu serwisowego (14 encji number i 1 switch). Limity bezpieczeństwa (Temperatura podajnika – alarm, Maksymalna temperatura) i Język pozostają zawsze tylko do odczytu.
+  allow_manual_control:
+    name: Zezwól na sterowanie ręczne kotłem z HA
+    description: Udostępnia encje do wejścia w tryb sterowania ręcznego i bezpośredniego włączania podajnika, wentylatora (+ obroty %) oraz pompy CO. Używaj ostrożnie przy rozpalaniu/serwisie (domyślnie wyłączone).
   enable_water_heater:
     name: Utwórz encję bojlera (water_heater)
     description: Włącza natywną encję water_heater dla czujnika i pompy CWU. Pozostaw wyłączone, jeśli wejście CWU jest używane do innego celu (np. grzejniki).

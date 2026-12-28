@@ -44,7 +44,9 @@ from boiler_logic import (
     get_writable_param_spec,
     is_boiler_heating_state,
     is_boiler_off_state,
+    is_manual_control_page,
     is_temp_off_select_param,
+    parse_manual_fan_speed,
     parse_menu_values,
     resolve_climate_target_write,
     resolve_preset_mode_code,
@@ -60,6 +62,7 @@ from protocol import (
     verify_incoming_frame_crc,
 )
 from state_machine import (
+    ManualControlController,
     ParameterWriteController,
     PresetModeController,
     ServiceMenuReadController,
@@ -68,7 +71,7 @@ from state_machine import (
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.13.3"
+ADDON_VERSION = "1.14.0"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -357,6 +360,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
     allow_raw_buttons = bool(opts.get("allow_raw_buttons", False))
     allow_parameter_write = bool(opts.get("allow_parameter_write", False))
     allow_service_write = bool(opts.get("allow_service_write", False))
+    allow_manual_control = bool(opts.get("allow_manual_control", False))
     enable_water_heater = bool(opts.get("enable_water_heater", False))
     tuv_sensor_name = validate_tuv_sensor_name(opts.get("tuv_sensor_name") or "")
     enable_web_ui = bool(opts.get("enable_web_ui", True))
@@ -383,6 +387,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
         "allow_raw_buttons": allow_raw_buttons,
         "allow_parameter_write": allow_parameter_write,
         "allow_service_write": allow_service_write,
+        "allow_manual_control": allow_manual_control,
         "enable_water_heater": enable_water_heater,
         "tuv_sensor_name": tuv_sensor_name,
         "enable_web_ui": enable_web_ui,
@@ -805,14 +810,106 @@ def publish_discovery(client, cfg: dict, lang: str, availability_topic: str) -> 
         climate_cfg["max_temp"] = 90
         climate_cfg["temp_step"] = 1
     client.publish(f"{DISCOVERY_PREFIX}/climate/kovarson_panda/kotel/config", json.dumps(climate_cfg), retain=True)
+
+    # Ruční ovládání (kap. 5.3) – opt-in volba allow_manual_control (výchozí false)
+    allow_manual_control = bool(cfg.get("allow_manual_control", False))
+    manual_mode_topic = f"{DISCOVERY_PREFIX}/switch/kovarson_panda/rucni_ovladani/config"
+    if allow_manual_control:
+        manual_mode_cfg = {
+            "name": tr["manual_controls"]["rucni_ovladani"],
+            "unique_id": "kovarson_panda_sw_rucni_ovladani",
+            "state_topic": f"{base_topic}/rucni_ovladani",
+            "command_topic": f"{base_topic}/cmd/manual_mode",
+            "payload_on": "ON",
+            "payload_off": "OFF",
+            "state_on": "ON",
+            "state_off": "OFF",
+            "icon": "mdi:hand-back-right",
+            "device": DEVICE_INFO,
+            **avail_fields,
+        }
+        client.publish(manual_mode_topic, json.dumps(manual_mode_cfg), retain=True)
+    else:
+        client.publish(manual_mode_topic, "", retain=True)
+
+    manual_sub_switches = (
+        ("rucni_podavac", "manual_feeder", "mdi:cog-transfer"),
+        ("rucni_ventilator", "manual_fan", "mdi:fan"),
+        ("rucni_cerpadlo", "manual_pump", "mdi:pump"),
+    )
+    for sw_key, cmd_name, sw_icon in manual_sub_switches:
+        sw_topic = f"{DISCOVERY_PREFIX}/switch/kovarson_panda/{sw_key}/config"
+        if allow_manual_control:
+            sw_cfg = {
+                "name": tr["manual_controls"][sw_key],
+                "unique_id": f"kovarson_panda_sw_{sw_key}",
+                "state_topic": f"{base_topic}/{sw_key}",
+                "command_topic": f"{base_topic}/cmd/{cmd_name}",
+                "payload_on": "ON",
+                "payload_off": "OFF",
+                "state_on": "ON",
+                "state_off": "OFF",
+                "icon": sw_icon,
+                "device": DEVICE_INFO,
+                "availability": [
+                    {
+                        "topic": availability_topic,
+                        "payload_available": "online",
+                        "payload_not_available": "offline",
+                    },
+                    {
+                        "topic": f"{base_topic}/rucni_ovladani",
+                        "payload_available": "ON",
+                        "payload_not_available": "OFF",
+                    },
+                ],
+                "availability_mode": "all",
+            }
+            client.publish(sw_topic, json.dumps(sw_cfg), retain=True)
+        else:
+            client.publish(sw_topic, "", retain=True)
+
+    fan_spd_topic = f"{DISCOVERY_PREFIX}/number/kovarson_panda/rucni_otacky_ventilatoru/config"
+    if allow_manual_control:
+        fan_spd_cfg = {
+            "name": tr["manual_controls"]["rucni_otacky_ventilatoru"],
+            "unique_id": "kovarson_panda_num_rucni_otacky_ventilatoru",
+            "state_topic": f"{base_topic}/rucni_otacky_ventilatoru",
+            "command_topic": f"{base_topic}/cmd/manual_fan_speed",
+            "min": 10,
+            "max": 100,
+            "step": 1,
+            "mode": "box",
+            "unit_of_measurement": "%",
+            "icon": "mdi:fan-speed-2",
+            "device": DEVICE_INFO,
+            "availability": [
+                {
+                    "topic": availability_topic,
+                    "payload_available": "online",
+                    "payload_not_available": "offline",
+                },
+                {
+                    "topic": f"{base_topic}/rucni_ventilator",
+                    "payload_available": "ON",
+                    "payload_not_available": "OFF",
+                },
+            ],
+            "availability_mode": "all",
+        }
+        client.publish(fan_spd_topic, json.dumps(fan_spd_cfg), retain=True)
+    else:
+        client.publish(fan_spd_topic, "", retain=True)
+
     raw_info = "povolena" if allow_raw_buttons else "zakázána"
     write_info = "povolen" if allow_param_write else "zakázán"
     svc_write_info = "povolen" if allow_service_write else "zakázán"
+    manual_info = "povoleno" if allow_manual_control else "zakázáno"
     wh_info = "zapnuta" if enable_water_heater else "vypnuta"
     print(
         f"[MQTT] Auto-Discovery konfigurace (jazyk: {lang}, surová tlačítka: {raw_info}, "
         f"zápis parametrů: {write_info}, zápis servisních parametrů: {svc_write_info}, "
-        f"bojler water_heater: {wh_info}) odeslána."
+        f"ruční ovládání: {manual_info}, bojler water_heater: {wh_info}) odeslána."
     )
 
 
@@ -831,6 +928,7 @@ def build_command_dispatcher(
     allow_raw_buttons = bool(cfg.get("allow_raw_buttons", False))
     allow_param_write = bool(cfg.get("allow_parameter_write", False))
     allow_service_write = bool(cfg.get("allow_service_write", False))
+    allow_manual_control = bool(cfg.get("allow_manual_control", False))
     enable_water_heater = bool(cfg.get("enable_water_heater", False))
     tr = get_translations(lang)
     last_macro_time: dict[str, float] = {}
@@ -974,6 +1072,56 @@ def build_command_dispatcher(
                     return 429, f"Akce '{action}' je dočasně zablokována (debounce)."
                 last_macro_time[action] = now_m
             item = (action, None)
+        elif action in ("manual_mode", "manual_feeder", "manual_fan", "manual_pump"):
+            target_key_map = {
+                "manual_mode": "rucni_ovladani",
+                "manual_feeder": "rucni_podavac",
+                "manual_fan": "rucni_ventilator",
+                "manual_pump": "rucni_cerpadlo",
+            }
+            tkey = target_key_map[action]
+            if not allow_manual_control:
+                msg = f"Příkaz '{action}' zamítnut (allow_manual_control=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param(tkey)
+                return 403, msg
+            up = raw_str.upper()
+            if up in ("ON", "1", "TRUE", "ANO", "YES"):
+                want_on = True
+            elif up in ("OFF", "0", "FALSE", "NE", "NO"):
+                want_on = False
+            else:
+                _reject_param(tkey)
+                return 400, f"Neplatná hodnota pro '{action}' (očekáváno ON nebo OFF)."
+            if action == "manual_mode":
+                item = ("manual_mode", want_on)
+            else:
+                dev_map = {
+                    "manual_feeder": "feeder",
+                    "manual_fan": "fan",
+                    "manual_pump": "pump",
+                }
+                item = ("manual_toggle", (dev_map[action], want_on))
+        elif action == "manual_fan_speed":
+            if not allow_manual_control:
+                msg = "Příkaz 'manual_fan_speed' zamítnut (allow_manual_control=false)."
+                print(f"{tag}[SEC] {msg}")
+                _reject_param("rucni_otacky_ventilatoru")
+                return 403, msg
+            spd_str = raw_str[:-1].strip() if raw_str.endswith("%") else raw_str
+            try:
+                fval = float(spd_str)
+            except ValueError:
+                _reject_param("rucni_otacky_ventilatoru")
+                return 400, "Neplatné otáčky ventilátoru."
+            if not math.isfinite(fval):
+                _reject_param("rucni_otacky_ventilatoru")
+                return 400, "Neplatné otáčky ventilátoru."
+            val = int(round(fval))
+            if not (10 <= val <= 100):
+                _reject_param("rucni_otacky_ventilatoru")
+                return 400, f"Otáčky ventilátoru {val} % jsou mimo rozsah 10..100 %."
+            item = ("manual_fan_speed", val)
         elif action in BUTTONS:
             if not allow_raw_buttons:
                 msg = f"Příkaz '{action}' zamítnut (allow_raw_buttons=false)."
@@ -1258,6 +1406,7 @@ def main() -> int:
             "allow_raw_buttons": cfg["allow_raw_buttons"],
             "allow_parameter_write": cfg["allow_parameter_write"],
             "allow_service_write": cfg["allow_service_write"],
+            "allow_manual_control": cfg["allow_manual_control"],
             "enable_water_heater": cfg["enable_water_heater"],
             "panel_address": cfg["panel_address"],
             "strict_crc": cfg["strict_crc"],
@@ -1347,6 +1496,10 @@ def main() -> int:
     param_write_ctrl = ParameterWriteController()
     service_read_ctrl = ServiceMenuReadController()
     time_sync_ctrl = TimeSyncController()
+    manual_ctrl = ManualControlController()
+    in_manual_mode = False
+    confirmed_status_byte = 0
+    last_manual_fan_pct: int | None = None
     time_sync_mode_tag = "manual"
     time_sync_wait_announced = False
     last_time_sync_done_at: float | None = None
@@ -1514,6 +1667,8 @@ def main() -> int:
             return "SEND" in service_read_ctrl.state or "RELEASE" in service_read_ctrl.state
         if nav_state == "TIME_SYNC":
             return "SEND" in time_sync_ctrl.state or "RELEASE" in time_sync_ctrl.state
+        if nav_state == "MANUAL_CTRL":
+            return "SEND" in manual_ctrl.state or "RELEASE" in manual_ctrl.state
         return False
 
     def dequeue_next_command() -> None:
@@ -1530,7 +1685,73 @@ def main() -> int:
             action, arg = cmd_queue.get_nowait()
             if arg != "auto":
                 last_user_activity_at = time.monotonic()
-            if action == "climate_mode":
+            if in_manual_mode and action in (
+                "climate_mode",
+                "preset_mode",
+                "water_heater_on",
+                "climate_target_temp",
+                "set_param",
+                "synchronizovat_cas",
+                "nacist_teploty",
+                "nacist_parametry",
+                "nacist_servisni_parametry",
+            ):
+                msg = "Ruční ovládání je aktivní – nejprve ho ukončete."
+                print(f"[RS485][SEC] Příkaz '{action}' zamítnut (aktivní ruční ovládání).")
+                if action == "set_param":
+                    republish_param_state(arg[0])
+                elif action == "climate_target_temp":
+                    republish_state("zadana_teplota")
+                elif action == "water_heater_on":
+                    republish_param_state("teplota_vypnuti_cerpadla_tuv")
+                set_operation("idle", last_result=msg)
+                return
+            if action == "manual_mode":
+                if arg and last_published.get("alarm") == "ON":
+                    msg = "Aktivace ručního ovládání zamítnuta (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_state("rucni_ovladani")
+                    set_operation("idle", last_result=msg)
+                elif manual_ctrl.start_mode(arg, is_main_screen, stable_snapshot, stable_edit_mode):
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    suppress_lcd_preview = False
+                    nav_state = "MANUAL_CTRL"
+                    set_operation("manual_control", detail="ON" if arg else "OFF")
+                else:
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    republish_state("rucni_ovladani")
+                    set_operation("idle", last_result=manual_ctrl.last_message)
+            elif action == "manual_toggle":
+                dev, want_on = arg
+                tkey = ManualControlController.DEVICE_KEYS[dev]
+                if want_on and last_published.get("alarm") == "ON":
+                    msg = f"Zapnutí ručního zařízení '{dev}' zamítnuto (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_state(tkey)
+                    set_operation("idle", last_result=msg)
+                elif manual_ctrl.start_toggle(dev, want_on, in_manual_mode, confirmed_status_byte):
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    nav_state = "MANUAL_CTRL"
+                    set_operation("manual_control", detail=f"{dev}={'ON' if want_on else 'OFF'}")
+                else:
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    republish_state(tkey)
+                    set_operation("idle", last_result=manual_ctrl.last_message)
+            elif action == "manual_fan_speed":
+                if last_published.get("alarm") == "ON":
+                    msg = "Změna ručních otáček ventilátoru zamítnuta (aktivní alarm kotle)."
+                    print(f"[RS485][SEC] {msg}")
+                    republish_state("rucni_otacky_ventilatoru")
+                    set_operation("idle", last_result=msg)
+                elif manual_ctrl.start_fan_speed(arg, in_manual_mode, confirmed_status_byte, stable_snapshot):
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    nav_state = "MANUAL_CTRL"
+                    set_operation("manual_control", detail=f"fan={arg}%")
+                else:
+                    print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                    republish_state("rucni_otacky_ventilatoru")
+                    set_operation("idle", last_result=manual_ctrl.last_message)
+            elif action == "climate_mode":
                 pending_climate_mode = arg
             elif action == "preset_mode":
                 if preset_ctrl.start(arg, is_main_screen, current_mode_code or last_published.get("rezim_kod")):
@@ -1678,12 +1899,13 @@ def main() -> int:
                     set_operation("reading_service_params", detail="manual")
             elif action in active_buttons:
                 if action == "zap_vyp":
-                    if time.monotonic() < power_cooldown_until:
+                    if not in_manual_mode and time.monotonic() < power_cooldown_until:
                         print("[RS485] Ochranná prodleva vypínače aktivní, přeskakuji stisk.")
                     else:
                         active_btn = (tr["buttons"][action], active_buttons[action][1])
                         press_count = 0
-                        power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
+                        if not in_manual_mode:
+                            power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
                         nav_state = "SEND_SINGLE"
                         set_operation("button_press", detail=action)
                 else:
@@ -1692,7 +1914,12 @@ def main() -> int:
                     nav_state = "SEND_SINGLE"
                     set_operation("button_press", detail=action)
 
-        if nav_state == "IDLE" and pending_climate_mode is not None and time.monotonic() >= power_cooldown_until:
+        if (
+            nav_state == "IDLE"
+            and pending_climate_mode is not None
+            and not in_manual_mode
+            and time.monotonic() >= power_cooldown_until
+        ):
             current_state = last_published.get("kotel_zapnuty")
             if current_state is None or not is_main_screen:
                 print(
@@ -1794,11 +2021,28 @@ def main() -> int:
             is_heating = vent_on or is_boiler_heating_state(stav)
             send("climate_action", "heating" if is_heating else "idle")
 
+    def update_manual_control_states() -> None:
+        nonlocal in_manual_mode, last_manual_fan_pct
+        if is_main_screen or not stable_edit_mode:
+            in_manual_mode = False
+        elif stable_snapshot is not None:
+            in_manual_mode = is_manual_control_page(stable_snapshot)
+        send("rucni_ovladani", "ON" if in_manual_mode else "OFF")
+        send("rucni_podavac", "ON" if (in_manual_mode and (confirmed_status_byte & STATUS_BIT_FEEDER)) else "OFF")
+        send("rucni_ventilator", "ON" if (in_manual_mode and (confirmed_status_byte & STATUS_BIT_FAN)) else "OFF")
+        send("rucni_cerpadlo", "ON" if (in_manual_mode and (confirmed_status_byte & STATUS_BIT_CH_PUMP)) else "OFF")
+        if in_manual_mode and (confirmed_status_byte & STATUS_BIT_FAN) and stable_snapshot is not None:
+            pct = parse_manual_fan_speed(stable_snapshot)
+            if pct is not None:
+                last_manual_fan_pct = pct
+                send("rucni_otacky_ventilatoru", pct)
+
     auto_info = f"každých {auto_refresh_minutes} min" if refresh_interval > 0 else "vypnuto"
     debug_info = "ZAPNUT" if debug else "vypnut"
     raw_btn_info = "povolena" if cfg["allow_raw_buttons"] else "zakázána"
     write_info = "povolen" if cfg["allow_parameter_write"] else "zakázán"
     svc_write_info = "povolen" if cfg["allow_service_write"] else "zakázán"
+    manual_ctrl_info = "povoleno" if cfg["allow_manual_control"] else "zakázáno"
     crc_info = "přísné" if strict_crc else "pasivní (debug)"
     auto_params_info = "zapnuto" if auto_params_pending else "vypnuto"
     time_sync_info = f"práh {auto_time_sync_threshold} min" if auto_time_sync_threshold > 0 else "jen ručně"
@@ -1808,8 +2052,9 @@ def main() -> int:
         f"auto-načítání teplot: {auto_info}, auto-parametry po startu: {auto_params_info}, "
         f"auto-sync času: {time_sync_info}, "
         f"surová tlačítka: {raw_btn_info}, zápis parametrů: {write_info}, "
-        f"zápis servisních parametrů: {svc_write_info}, debug: {debug_info}"
+        f"zápis servisních parametrů: {svc_write_info}, ruční ovládání: {manual_ctrl_info}, debug: {debug_info}"
     )
+    update_manual_control_states()
     set_operation("idle")
     publish_rs485_stats(force=True)
 
@@ -1999,6 +2244,25 @@ def main() -> int:
                         )
                         print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
                         set_operation("syncing_time", detail=f"{time_sync_mode_tag} ({commit_str})")
+                elif nav_state == "MANUAL_CTRL":
+                    manual_outcome = manual_ctrl.tick(
+                        now,
+                        is_main_screen,
+                        stable_snapshot,
+                        stable_edit_mode,
+                        confirmed_status_byte,
+                    )
+                    if manual_outcome is not None:
+                        if manual_ctrl.last_message:
+                            print(f"[RS485] Ruční ovládání: {manual_ctrl.last_message}")
+                        if manual_ctrl.final_fan_pct is not None:
+                            last_manual_fan_pct = manual_ctrl.final_fan_pct
+                            send("rucni_otacky_ventilatoru", manual_ctrl.final_fan_pct)
+                        update_manual_control_states()
+                        if manual_outcome == "aborted" and manual_ctrl.last_target_key:
+                            republish_state(manual_ctrl.last_target_key)
+                        nav_state = "IDLE"
+                        set_operation("idle", last_result=manual_ctrl.last_message)
 
                 # Pokud čeká automatická synchronizace času ještě na hlavní obrazovce před :00,
                 # ruční příkaz uživatele má přednost a automatickou synchronizaci odloží.
@@ -2063,6 +2327,7 @@ def main() -> int:
                         auto_time_sync_threshold > 0
                         and rs485_online
                         and nav_state == "IDLE"
+                        and not in_manual_mode
                         and (now - last_time_sync_check_at) >= 1.0
                     ):
                         last_time_sync_check_at = now
@@ -2097,7 +2362,14 @@ def main() -> int:
                                 drift_exceeded_since = None
 
                     # Jednorázové automatické načtení parametrů kotle po startu
-                    if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
+                    if (
+                        auto_params_pending
+                        and now >= auto_params_at
+                        and nav_state == "IDLE"
+                        and not in_manual_mode
+                        and cmd_queue.empty()
+                        and rs485_online
+                    ):
                         if not user_quiet:
                             auto_params_at = last_user_activity_at + USER_ACTIVITY_QUIET_SECONDS
                         elif last_published.get("alarm") == "ON" or not is_main_screen:
@@ -2111,7 +2383,13 @@ def main() -> int:
                             auto_params_pending = False
 
                     # Plánovač automatického načítání teplot (s pojistkou proti rušení menu a při aktivním alarmu)
-                    if refresh_interval > 0 and now >= next_auto_refresh and nav_state == "IDLE" and cmd_queue.empty():
+                    if (
+                        refresh_interval > 0
+                        and now >= next_auto_refresh
+                        and nav_state == "IDLE"
+                        and not in_manual_mode
+                        and cmd_queue.empty()
+                    ):
                         if not user_quiet:
                             next_auto_refresh = last_user_activity_at + USER_ACTIVITY_QUIET_SECONDS
                         elif last_published.get("alarm") == "ON":
@@ -2143,6 +2421,9 @@ def main() -> int:
                 service_read_ctrl.reset()
                 time_sync_ctrl.reset()
                 time_sync_active.clear()
+                manual_ctrl.reset()
+                in_manual_mode = False
+                confirmed_status_byte = 0
                 suppress_lcd_preview = False
                 button_pressed = False
                 is_main_screen = False
@@ -2150,6 +2431,7 @@ def main() -> int:
                 prev_snapshot = None
                 stable_snapshot = None
                 stable_edit_mode = False
+                update_manual_control_states()
                 tx_stale_skip_streak = 0
                 buf.clear()
                 stable_filter.reset()
@@ -2369,6 +2651,19 @@ def main() -> int:
                                             prev_snapshot = None
                                             stable_snapshot = None
                                             stable_edit_mode = False
+                                elif nav_state == "MANUAL_CTRL":
+                                    tx_action = manual_ctrl.next_tx_action(time.monotonic())
+                                    if tx_action is not None:
+                                        btn_name, is_press = tx_action
+                                        write_rs485(active_buttons[btn_name][1] if is_press else btn_idle, is_press)
+                                        if not is_press and manual_ctrl.state in (
+                                            "HOME_START_WAIT",
+                                            "FIND_WAIT_PAGE",
+                                            "RETURN_WAIT_HOME",
+                                        ):
+                                            prev_snapshot = None
+                                            stable_snapshot = None
+                                            stable_edit_mode = False
                             except (serial.SerialException, OSError) as exc:
                                 print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
                                 try:
@@ -2382,6 +2677,9 @@ def main() -> int:
                                 service_read_ctrl.reset()
                                 time_sync_ctrl.reset()
                                 time_sync_active.clear()
+                                manual_ctrl.reset()
+                                in_manual_mode = False
+                                confirmed_status_byte = 0
                                 suppress_lcd_preview = False
                                 button_pressed = False
                                 is_main_screen = False
@@ -2389,6 +2687,7 @@ def main() -> int:
                                 prev_snapshot = None
                                 stable_snapshot = None
                                 stable_edit_mode = False
+                                update_manual_control_states()
                                 tx_stale_skip_streak = 0
                                 buf.clear()
                                 stable_filter.reset()
@@ -2448,6 +2747,7 @@ def main() -> int:
 
                     # 1. Stavové bity (všech 8 diod na panelu) – ověřeny 2 shodnými rámci po sobě
                     if stable_filter.confirm("_status_byte", status_byte):
+                        confirmed_status_byte = status_byte
                         send("podavac", "ON" if (status_byte & STATUS_BIT_FEEDER) else "OFF")
                         send("ventilator", "ON" if (status_byte & STATUS_BIT_FAN) else "OFF")
                         send("cerpadlo", "ON" if (status_byte & STATUS_BIT_CH_PUMP) else "OFF")
@@ -2467,6 +2767,7 @@ def main() -> int:
                             print(f"[DEBUG][STATUS] {format_status_byte_diff(last_debug_status_byte, status_byte)}")
                             last_debug_status_byte = status_byte
                         update_climate_states()
+                        update_manual_control_states()
 
                     # 2. Rozpoznání hlavní obrazovky + sestavení stabilního snímku stránky (L0..L3)
                     if line_id == 0:
@@ -2476,7 +2777,10 @@ def main() -> int:
                         page_raw_payloads[0] = payload
                         m_time = re.match(r"^(\d{1,2}:\d{2})\s+(.*)$", text)
                         if m_time:
+                            was_main = is_main_screen
                             is_main_screen = True
+                            if not was_main:
+                                update_manual_control_states()
                             if send_confirmed("cas_kotle", m_time.group(1)):
                                 drift = compute_clock_drift_minutes(m_time.group(1), datetime.now(local_tz))
                                 if drift is not None:
@@ -2498,10 +2802,14 @@ def main() -> int:
                                 param_write_ctrl.on_live_snapshot(snap, tr)
                             elif nav_state == "TIME_SYNC":
                                 time_sync_ctrl.on_live_snapshot(snap)
+                            elif nav_state == "MANUAL_CTRL":
+                                live_edit = is_alt_mode or (page_raw_payloads.get(3, b"")[:1] == b"\x01")
+                                manual_ctrl.on_live_snapshot(snap, edit_mode=live_edit)
                             if snap == prev_snapshot:
                                 cur_edit_mode = is_alt_mode or (page_raw_payloads.get(3, b"")[:1] == b"\x01")
                                 stable_snapshot = snap
                                 stable_edit_mode = cur_edit_mode
+                                update_manual_control_states()
                                 if debug and stable_snapshot != last_debug_snapshot:
                                     print(f"[DEBUG][LCD] main={is_main_screen} snap={stable_snapshot}")
                                     for idx in range(4):

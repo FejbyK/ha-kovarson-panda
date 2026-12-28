@@ -51,6 +51,7 @@ class TestI18nAndDiscovery(unittest.TestCase):
         "alarm_types",
         "sensor_faults",
         "operation_states",
+        "manual_controls",
     )
 
     def test_all_10_languages_have_consistent_non_empty_keys(self):
@@ -655,6 +656,105 @@ class TestI18nAndDiscovery(unittest.TestCase):
             )
             sel = json.loads(fake.published["homeassistant/select/kovarson_panda/teplota_zapnuti_cerpadla_podlahovky/config"])
             self.assertEqual(sel["options"][0], off_tok)
+
+    def test_manual_control_discovery_commands_and_config(self):
+        topics = (
+            "homeassistant/switch/kovarson_panda/rucni_ovladani/config",
+            "homeassistant/switch/kovarson_panda/rucni_podavac/config",
+            "homeassistant/switch/kovarson_panda/rucni_ventilator/config",
+            "homeassistant/switch/kovarson_panda/rucni_cerpadlo/config",
+            "homeassistant/number/kovarson_panda/rucni_otacky_ventilatoru/config",
+        )
+        fake_off = FakeMqttClient()
+        panda_mqtt.publish_discovery(
+            fake_off,
+            {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_manual_control": False},
+            "cs",
+            "kovarson_panda/availability",
+        )
+        for t in topics:
+            self.assertEqual(fake_off.published[t], "")
+
+        fake_on = FakeMqttClient()
+        panda_mqtt.publish_discovery(
+            fake_on,
+            {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_manual_control": True},
+            "cs",
+            "kovarson_panda/availability",
+        )
+        mode_cfg = json.loads(fake_on.published[topics[0]])
+        self.assertEqual(mode_cfg["command_topic"], "kovarson_panda/cmd/manual_mode")
+        self.assertEqual(mode_cfg["availability_topic"], "kovarson_panda/availability")
+
+        for sub_topic in topics[1:4]:
+            sub_cfg = json.loads(fake_on.published[sub_topic])
+            self.assertNotIn("availability_topic", sub_cfg)
+            self.assertEqual(sub_cfg["availability_mode"], "all")
+            self.assertEqual(
+                [a["topic"] for a in sub_cfg["availability"]],
+                ["kovarson_panda/availability", "kovarson_panda/rucni_ovladani"],
+            )
+
+        fan_num = json.loads(fake_on.published[topics[4]])
+        self.assertNotIn("availability_topic", fan_num)
+        self.assertEqual(fan_num["availability_mode"], "all")
+        self.assertEqual(
+            [a["topic"] for a in fan_num["availability"]],
+            ["kovarson_panda/availability", "kovarson_panda/rucni_ventilator"],
+        )
+        self.assertEqual(fan_num["min"], 10)
+        self.assertEqual(fan_num["max"], 100)
+
+        # Permissions & validation
+        q_off = queue.Queue(maxsize=8)
+        d_off = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_manual_control": False},
+            q_off,
+        )
+        for act, val in (
+            ("manual_mode", "ON"),
+            ("manual_feeder", "ON"),
+            ("manual_fan", "ON"),
+            ("manual_pump", "ON"),
+            ("manual_fan_speed", "30"),
+        ):
+            self.assertEqual(d_off(act, val)[0], 403)
+        self.assertTrue(q_off.empty())
+
+        rejected = []
+        q_on = queue.Queue(maxsize=16)
+        d_on = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_manual_control": True},
+            q_on,
+            on_rejected_param=lambda k: rejected.append(k),
+        )
+        self.assertEqual(d_on("manual_mode", "ON")[0], 200)
+        self.assertEqual(d_on("manual_feeder", "ON")[0], 200)
+        self.assertEqual(d_on("manual_fan", "OFF")[0], 200)
+        self.assertEqual(d_on("manual_pump", "ANO")[0], 200)
+        self.assertEqual(d_on("manual_fan_speed", "25%")[0], 200)
+        self.assertEqual(d_on("manual_fan_speed", "5")[0], 400)
+        self.assertEqual(d_on("manual_fan_speed", "120")[0], 400)
+        self.assertEqual(
+            [q_on.get_nowait() for _ in range(5)],
+            [
+                ("manual_mode", True),
+                ("manual_toggle", ("feeder", True)),
+                ("manual_toggle", ("fan", False)),
+                ("manual_toggle", ("pump", True)),
+                ("manual_fan_speed", 25),
+            ],
+        )
+        self.assertTrue(q_on.empty())
+        self.assertEqual(rejected, ["rucni_otacky_ventilatoru", "rucni_otacky_ventilatoru"])
+
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump({"allow_manual_control": True}, tf)
+            ok_path = tf.name
+        try:
+            self.assertTrue(panda_mqtt.load_config(ok_path)["allow_manual_control"])
+        finally:
+            os.unlink(ok_path)
 
 
 if __name__ == "__main__":

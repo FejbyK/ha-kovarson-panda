@@ -56,6 +56,9 @@ configuration:
   allow_service_write:
     name: Szervizmenü paraméterek írásának engedélyezése HA-ból
     description: Engedélyezi 15 szervizmenü paraméter írását (14 number és 1 switch entitás). A biztonsági határértékek (Adagoló riasztási hőmérséklete, Maximális hőmérséklet) és a Nyelv mindig csak olvashatók maradnak.
+  allow_manual_control:
+    name: Kazán kézi vezérlésének engedélyezése HA-ból
+    description: Elérhetővé teszi a kézi vezérlés mód és az adagoló, ventilátor (+ fordulatszám %), valamint fűtési szivattyú közvetlen kapcsolásának entitásait. Használd óvatosan begyújtáskor/szervizeléskor (alapértelmezetten kikapcsolva).
   enable_water_heater:
     name: Bojler entitás (water_heater) létrehozása
     description: Bekapcsolja a natív water_heater entitást a HMV érzékelőhöz és szivattyúhoz. Hagyd kikapcsolva, ha a bemenetet másra használod (pl. radiátorok).

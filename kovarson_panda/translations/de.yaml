@@ -56,6 +56,9 @@ configuration:
   allow_service_write:
     name: Schreiben von Service-Menü-Parametern aus HA erlauben
     description: Aktiviert das Schreiben von 15 Parametern aus dem Servicemenü (14 number- und 1 switch-Entität). Sicherheitsgrenzwerte (Förderer-Alarmtemperatur, Maximaltemperatur) und Sprache bleiben immer schreibgeschützt.
+  allow_manual_control:
+    name: Handbetrieb des Kessels aus HA erlauben
+    description: Gibt Entitäten für den Handbetrieb sowie das direkte Schalten von Förderer, Gebläse (+ Drehzahl %) und Heizungspumpe frei. Vorsichtig beim Anheizen/Service verwenden (standardmäßig aus).
   enable_water_heater:
     name: Warmwasser-Entität (water_heater) erstellen
     description: Aktiviert die native water_heater-Entität für Warmwassersensor und -pumpe. Deaktiviert lassen, wenn der Eingang anders genutzt wird (z. B. Heizkörper).
