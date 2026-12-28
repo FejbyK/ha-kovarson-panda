@@ -890,6 +890,7 @@ class TimeSyncController:
     EDIT_ENTER_WAIT_S = 0.5
     EDIT_STEP_WAIT_S = 1.2
     EDIT_SAVE_WAIT_S = 0.5
+    COMMIT_WAIT_TIMEOUT_S = 20.0
 
     def __init__(self) -> None:
         self.state = "IDLE"
@@ -922,6 +923,7 @@ class TimeSyncController:
         self.wait_for_minute_boundary = False
         self.commit_dt = None
         self.lead_s = 10.0
+        self._initial_drift_minutes: int | None = None
         self._commit_wait_started_at = 0.0
         self._commit_slipped = False
         self.wait_until = 0.0
@@ -962,9 +964,36 @@ class TimeSyncController:
         self.wait_for_minute_boundary = False
         self.commit_dt = None
         self.lead_s = 10.0
+        self._initial_drift_minutes = None
         self._commit_wait_started_at = 0.0
         self._commit_slipped = False
         self.wait_until = 0.0
+
+    @staticmethod
+    def _estimate_lead_seconds(
+        drift_minutes: int | None,
+        is_main_screen: bool = True,
+        target_dt=None,
+        candidate_dt=None,
+    ) -> float:
+        if drift_minutes is None:
+            return 11.0 if is_main_screen else 12.0
+        if target_dt is not None and candidate_dt is not None:
+            approx_boiler = target_dt + timedelta(minutes=drift_minutes)
+            h_diff = (candidate_dt.hour - approx_boiler.hour) % 24
+            h_steps = min(h_diff, 24 - h_diff)
+            m_diff = (candidate_dt.minute - approx_boiler.minute) % 60
+            m_steps = min(m_diff, 60 - m_diff) + 1
+        else:
+            abs_d = abs(drift_minutes)
+            h_diff = (abs_d // 60) % 24
+            h_steps = min(h_diff, 24 - h_diff)
+            m_rem = abs_d % 60
+            m_steps = min(m_rem, 60 - m_rem) + 1
+        base = 7.0 if is_main_screen else 8.0
+        hour_overhead = (1.2 + 0.55 * h_steps) if h_steps > 0 else 0.0
+        min_overhead = 0.55 * m_steps
+        return float(min(35.0, max(9.0, round(base + hour_overhead + min_overhead, 1))))
 
     def start(
         self,
@@ -974,8 +1003,8 @@ class TimeSyncController:
     ) -> bool:
         self.reset()
         self.wait_for_minute_boundary = bool(wait_for_minute_boundary)
-        est_steps = min(30, abs(int(initial_drift_minutes))) if isinstance(initial_drift_minutes, int) else 2
-        self.lead_s = float(min(45, max(10, est_steps + 8)))
+        self._initial_drift_minutes = int(initial_drift_minutes) if isinstance(initial_drift_minutes, int) else None
+        self.lead_s = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen)
         if self.wait_for_minute_boundary:
             self.state = "WAIT_SYNC_WINDOW"
             self.last_message = "čekám na celou minutu (:00) pro přesnou synchronizaci..."
@@ -1051,9 +1080,15 @@ class TimeSyncController:
             if self.commit_dt is None:
                 base_min = target_dt.replace(second=0, microsecond=0)
                 candidate = base_min + timedelta(minutes=1)
-                if (candidate - target_dt).total_seconds() < self.lead_s:
+                lead = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen, target_dt, candidate)
+                if (candidate - target_dt).total_seconds() < lead:
                     candidate += timedelta(minutes=1)
+                    lead = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen, target_dt, candidate)
+                self.lead_s = lead
                 self.commit_dt = candidate
+                wait_s = max(0, int(round((self.commit_dt - target_dt).total_seconds() - self.lead_s)))
+                if wait_s > 0:
+                    self.last_message = f"čekám na {self.commit_dt.strftime('%H:%M:00')} (start za ~{wait_s} s)..."
             remaining = (self.commit_dt - target_dt).total_seconds()
             if remaining > self.lead_s:
                 return None
@@ -1270,7 +1305,7 @@ class TimeSyncController:
             if (
                 self.commit_dt is None
                 or target_dt >= self.commit_dt - timedelta(milliseconds=250)
-                or (now - self._commit_wait_started_at) >= 12.0
+                or (now - self._commit_wait_started_at) >= self.COMMIT_WAIT_TIMEOUT_S
             ):
                 self.press_count = 0
                 self.state = "FIELD_EDIT_SAVE_SEND"

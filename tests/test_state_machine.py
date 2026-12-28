@@ -783,12 +783,74 @@ class TestTimeSyncController(unittest.TestCase):
         ctrl.commit_dt = datetime(2026, 12, 28, 12, 5, 0)
         ctrl.state = "FIELD_EDIT_WAIT_COMMIT"
         ctrl._commit_wait_started_at = 10.0
-        # Still before target and under 12 s timeout -> wait
-        self.assertIsNone(ctrl.tick(20.0, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 45)))
+        # Still before target and under 20 s timeout -> wait
+        self.assertIsNone(ctrl.tick(28.0, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 40)))
         self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
-        # At 12 s elapsed -> commit safely before boiler edit timeout
-        self.assertIsNone(ctrl.tick(22.1, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 47)))
+        # At 20.1 s elapsed -> commit safely before boiler edit timeout
+        self.assertIsNone(ctrl.tick(30.1, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 42)))
         self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
+
+    def test_hour_drift_lead_time_targets_next_minute_and_commits_at_zero_seconds(self):
+        ctrl = TimeSyncController()
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=True, initial_drift_minutes=-61))
+        self.assertEqual(ctrl.state, "WAIT_SYNC_WINDOW")
+
+        # At 10:48:25 (boiler 9:47): must target 10:49:00 (NOT skip to 10:50:00) with short lead time
+        self.assertIsNone(ctrl.tick(0.0, True, ("9:47   D/N", "", "", "Regulace"), datetime(2026, 12, 28, 10, 48, 25)))
+        self.assertEqual(ctrl.state, "WAIT_SYNC_WINDOW")
+        self.assertEqual(ctrl.commit_dt, datetime(2026, 12, 28, 10, 49, 0))
+        self.assertLessEqual(ctrl.lead_s, 12.0)
+        self.assertIn("10:49:00", ctrl.last_message)
+
+        # At 10:48:50 (10 s left <= lead_s): start navigating
+        self.assertIsNone(ctrl.tick(25.0, True, ("9:47   D/N", "", "", "Regulace"), datetime(2026, 12, 28, 10, 48, 50)))
+        self.assertEqual(ctrl.state, "FIND_SEND_DOWN")
+
+        _press_tx(ctrl, 25.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(25.8, False, ("Nastaveni", "casu", "", "9:48 PO"), datetime(2026, 12, 28, 10, 48, 51)))
+        _press_tx(ctrl, 26.0, "enter")
+        hr_screen = ("Hodina", "", "", "9:")
+        self.assertIsNone(ctrl.tick(26.8, False, hr_screen, datetime(2026, 12, 28, 10, 48, 52)))
+        self.assertIsNone(ctrl.tick(26.9, False, hr_screen, datetime(2026, 12, 28, 10, 48, 52)))
+
+        # Step hour 9 -> 10
+        _press_tx(ctrl, 27.0, "enter")
+        self.assertIsNone(ctrl.tick(27.9, False, hr_screen, datetime(2026, 12, 28, 10, 48, 53)))
+        _press_tx(ctrl, 28.0, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Hodina", "", "", "10:"))
+        ctrl.on_live_snapshot(("Hodina", "", "", "10:"))
+        self.assertIsNone(ctrl.tick(28.5, False, hr_screen, datetime(2026, 12, 28, 10, 48, 53)))
+        _press_tx(ctrl, 28.6, "enter")
+        self.assertIsNone(ctrl.tick(29.5, False, ("Hodina", "", "", "10:"), datetime(2026, 12, 28, 10, 48, 54)))
+
+        # Move to minute: 48 -> 49
+        _press_tx(ctrl, 29.6, "sipka_nahoru")
+        min_screen = ("Minuta", "", "", ":48")
+        self.assertIsNone(ctrl.tick(30.4, False, min_screen, datetime(2026, 12, 28, 10, 48, 54)))
+        self.assertIsNone(ctrl.tick(30.5, False, min_screen, datetime(2026, 12, 28, 10, 48, 54)))
+        _press_tx(ctrl, 30.6, "enter")
+        self.assertIsNone(ctrl.tick(31.5, False, min_screen, datetime(2026, 12, 28, 10, 48, 55)))
+        _press_tx(ctrl, 31.6, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Minuta", "", "", ":49"))
+        ctrl.on_live_snapshot(("Minuta", "", "", ":49"))
+        self.assertIsNone(ctrl.tick(32.1, False, min_screen, datetime(2026, 12, 28, 10, 48, 56)))
+
+        # Hold at 10:48:56, save at 10:48:59.800
+        self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
+        self.assertIsNone(ctrl.tick(32.5, False, min_screen, datetime(2026, 12, 28, 10, 48, 56)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_WAIT_COMMIT")
+        self.assertIsNone(ctrl.tick(34.8, False, min_screen, datetime(2026, 12, 28, 10, 48, 59, 800000)))
+        self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
+
+        _press_tx(ctrl, 34.9, "enter")
+        self.assertIsNone(ctrl.tick(35.8, False, ("Minuta", "", "", ":49"), datetime(2026, 12, 28, 10, 49, 0)))
+        _press_tx(ctrl, 35.9, "sipka_nahoru")
+        day_screen = ("Den", "", "", "PO")
+        self.assertIsNone(ctrl.tick(36.7, False, day_screen, datetime(2026, 12, 28, 10, 49, 1)))
+        self.assertIsNone(ctrl.tick(36.8, False, day_screen, datetime(2026, 12, 28, 10, 49, 1)))
+        _press_tx(ctrl, 36.9, "zpet")
+        self.assertEqual(ctrl.tick(37.4, True, ("10:49 D/N", "", "", "Regulace"), datetime(2026, 12, 28, 10, 49, 1)), "done")
+        self.assertIn("10:49", ctrl.last_message)
 
     def test_aborts_immediately_on_unexpected_edit_mode_in_field_inspect(self):
         ctrl = TimeSyncController()

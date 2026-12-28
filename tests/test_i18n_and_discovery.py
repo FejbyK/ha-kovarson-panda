@@ -4,6 +4,7 @@ import queue
 import re
 import sys
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock
@@ -558,6 +559,30 @@ class TestI18nAndDiscovery(unittest.TestCase):
             self.assertTrue(panda_mqtt.load_config(ok_path)["allow_service_write"])
         finally:
             os.unlink(ok_path)
+
+    def test_duplicate_time_sync_ignored_while_active(self):
+        now_val = [100.0]
+        cmd_q = queue.Queue(maxsize=8)
+        active_ev = threading.Event()
+        active_ev.set()
+        dispatch = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda"},
+            cmd_q,
+            clock=lambda: now_val[0],
+            lang="cs",
+            time_sync_active=active_ev,
+        )
+        code, msg = dispatch("synchronizovat_cas", "PRESS", source="mqtt")
+        self.assertEqual(code, 200)
+        self.assertIn("již probíhá", msg)
+        self.assertTrue(cmd_q.empty())
+
+        # Clearing event allows immediate enqueue (debounce was not consumed)
+        active_ev.clear()
+        code, _ = dispatch("synchronizovat_cas", "PRESS", source="mqtt")
+        self.assertEqual(code, 200)
+        self.assertEqual(cmd_q.get_nowait(), ("synchronizovat_cas", None))
+        self.assertTrue(cmd_q.empty())
 
 
 if __name__ == "__main__":

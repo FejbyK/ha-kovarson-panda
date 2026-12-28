@@ -1,3 +1,9 @@
+## 1.13.2
+
+- **Oprava předstihu synchronizace času (`TimeSyncController`) pro vícehodinovou odchylku**: výpočet `lead_s` nově odděluje kruhový počet kroků pro hodiny a minuty místo `min(30, abs(odchylka))` (např. při odchylce `-61 min` dříve počítal `38 s`, přeskočil nejbližší `:00` a po překročení limitu uložil čas o `21 s` dříve s odchylkou `+1 min`), a zvýšen bezpečnostní timeout čekání na `:00` (`COMMIT_WAIT_TIMEOUT_S`) z `12 s` na `20 s`.
+- **Viditelný stav čekání na `:00` (`waiting_time_sync`)**: do všech 10 jazyků přidán stav operace **„Čekání na :00“** (*Waiting for :00*) včetně cílového času `HH:MM:00` v atributu `detail`, aby uživatel hned viděl, že synchronizace záměrně čeká na celou minutu.
+- **Deduplikace opakovaných kliknutí na synchronizaci času**: opakované stisky `synchronizovat_cas` během aktivní/čekající synchronizace (i do `15 s` po dokončení) se ignorují, aby se nezařazovaly duplicitní synchronizace za sebe.
+
 ## 1.13.1
 
 - **Kritická oprava dvojitého stisku tlačítek (`PRESS_COUNT = 1`)**: po zapnutí nízké latence FTDI převodníku (`1 ms`) ve v1.12.4 dorazilo 100 % RS485 paketů a starší pojistka `2×` stisku se projevila jako **2 skutečné stisky** (přeskakování položek o 2 / ±2, dvojitý `ENTER` okamžitě otevíral editaci na `Hodina` a `Jazyk`). Nyní se u všech 4 stavových automatů i přímých tlačítek/maker odesílá přesně **`1×` stisk a `2×` uvolnění (`btn_idle`)**.

@@ -67,7 +67,7 @@ from state_machine import (
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.13.1"
+ADDON_VERSION = "1.13.2"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -799,6 +799,7 @@ def build_command_dispatcher(
     clock=time.monotonic,
     lang: str = "cs",
     on_rejected_param=None,
+    time_sync_active: threading.Event | None = None,
 ):
     """Vytvoří sdílený validátor a dispečer příkazů pro MQTT i Ingress Web UI."""
     allow_raw_buttons = bool(cfg.get("allow_raw_buttons", False))
@@ -933,6 +934,9 @@ def build_command_dispatcher(
         elif action in ("nacist_teploty", "nacist_parametry", "nacist_servisni_parametry", "synchronizovat_cas"):
             if payload != "press":
                 return 400, "Neplatný payload (očekáváno PRESS)."
+            if action == "synchronizovat_cas" and time_sync_active is not None and time_sync_active.is_set():
+                print(f"{tag} Synchronizace času již probíhá, duplicitní požadavek ignorován.")
+                return 200, "Synchronizace času již probíhá."
             with debounce_lock:
                 now_m = clock()
                 if (now_m - last_macro_time.get(action, -MACRO_DEBOUNCE_SECONDS)) < MACRO_DEBOUNCE_SECONDS:
@@ -989,6 +993,7 @@ def build_command_handler(
     on_ha_birth=None,
     on_rejected_param=None,
     dispatcher=None,
+    time_sync_active: threading.Event | None = None,
 ):
     """Vytvoří bezpečný MQTT on_message callback s validací retain, payloadu, oprávnění a limitů fronty."""
     prefix = f"{cfg['base_topic']}/cmd/"
@@ -998,6 +1003,7 @@ def build_command_handler(
         clock=clock,
         lang=lang,
         on_rejected_param=on_rejected_param,
+        time_sync_active=time_sync_active,
     )
 
     def on_message(c, userdata, msg):
@@ -1205,11 +1211,13 @@ def main() -> int:
         with rejected_params_lock:
             rejected_params.add(param_key)
 
+    time_sync_active = threading.Event()
     cmd_dispatcher = build_command_dispatcher(
         cfg,
         cmd_queue,
         lang=lang,
         on_rejected_param=on_rejected_param,
+        time_sync_active=time_sync_active,
     )
 
     web_state = WebUIState(
@@ -1308,6 +1316,9 @@ def main() -> int:
     param_write_ctrl = ParameterWriteController()
     service_read_ctrl = ServiceMenuReadController()
     time_sync_ctrl = TimeSyncController()
+    time_sync_mode_tag = "manual"
+    time_sync_wait_announced = False
+    last_time_sync_done_at: float | None = None
     suppress_lcd_preview = False
     auto_params_pending = bool(cfg["auto_read_params_on_start"])
     auto_params_at = time.monotonic() + 35.0
@@ -1471,6 +1482,7 @@ def main() -> int:
         nonlocal pending_climate_mode, suppress_lcd_preview, next_auto_refresh
         nonlocal params_step, params_same_count, params_last_snapshot
         nonlocal next_auto_time_sync_allowed, last_user_activity_at
+        nonlocal time_sync_mode_tag, time_sync_wait_announced
 
         if nav_state != "IDLE":
             return
@@ -1564,6 +1576,9 @@ def main() -> int:
                     republish_param_state(param_key)
                     set_operation("idle", last_result=param_write_ctrl.last_message)
             elif action == "synchronizovat_cas":
+                if last_time_sync_done_at is not None and (time.monotonic() - last_time_sync_done_at) < 15.0:
+                    print("[RS485] Synchronizace času: přeskočeno (právě dokončeno).")
+                    return
                 if last_published.get("alarm") == "ON":
                     msg = "Synchronizace času zamítnuta (aktivní alarm kotle)."
                     print(f"[RS485][SEC] {msg}")
@@ -1575,10 +1590,16 @@ def main() -> int:
                     wait_for_minute_boundary=True,
                     initial_drift_minutes=last_published.get("odchylka_casu_kotle"),
                 ):
-                    print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                    time_sync_active.set()
+                    time_sync_mode_tag = "auto" if arg == "auto" else "manual"
+                    time_sync_wait_announced = False
                     suppress_lcd_preview = (arg == "auto")
                     nav_state = "TIME_SYNC"
-                    set_operation("syncing_time", detail="auto" if arg == "auto" else "manual")
+                    if time_sync_ctrl.state == "WAIT_SYNC_WINDOW":
+                        set_operation("waiting_time_sync", detail=time_sync_mode_tag)
+                    else:
+                        print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                        set_operation("syncing_time", detail=time_sync_mode_tag)
             elif action == "nacist_teploty":
                 seen_temps.clear()
                 press_count = 0
@@ -1895,6 +1916,7 @@ def main() -> int:
                         suppress_lcd_preview = False
                         set_operation("idle", last_result=service_read_ctrl.last_message)
                 elif nav_state == "TIME_SYNC":
+                    prev_sync_state = time_sync_ctrl.state
                     sync_outcome = time_sync_ctrl.tick(
                         now,
                         is_main_screen,
@@ -1903,6 +1925,9 @@ def main() -> int:
                         edit_mode=stable_edit_mode,
                     )
                     if sync_outcome is not None:
+                        time_sync_active.clear()
+                        if sync_outcome == "done":
+                            last_time_sync_done_at = now
                         if time_sync_ctrl.last_message:
                             print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
                         cooldown = AUTO_TIME_SYNC_SUCCESS_COOLDOWN if sync_outcome == "done" else AUTO_TIME_SYNC_RETRY_COOLDOWN
@@ -1911,6 +1936,23 @@ def main() -> int:
                         nav_state = "IDLE"
                         suppress_lcd_preview = False
                         set_operation("idle", last_result=time_sync_ctrl.last_message)
+                    elif (
+                        time_sync_ctrl.state == "WAIT_SYNC_WINDOW"
+                        and not time_sync_wait_announced
+                        and time_sync_ctrl.commit_dt is not None
+                    ):
+                        time_sync_wait_announced = True
+                        commit_str = time_sync_ctrl.commit_dt.strftime("%H:%M:00")
+                        print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                        set_operation("waiting_time_sync", detail=f"{time_sync_mode_tag} ({commit_str})")
+                    elif prev_sync_state == "WAIT_SYNC_WINDOW" and time_sync_ctrl.state != "WAIT_SYNC_WINDOW":
+                        commit_str = (
+                            time_sync_ctrl.commit_dt.strftime("%H:%M:00")
+                            if time_sync_ctrl.commit_dt
+                            else time_sync_mode_tag
+                        )
+                        print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
+                        set_operation("syncing_time", detail=f"{time_sync_mode_tag} ({commit_str})")
 
                 # Pokud čeká automatická synchronizace času ještě na hlavní obrazovce před :00,
                 # ruční příkaz uživatele má přednost a automatickou synchronizaci odloží.
@@ -1922,8 +1964,10 @@ def main() -> int:
                 ):
                     print("[RS485] Odkládám čekající automatickou synchronizaci času kvůli ručnímu příkazu.")
                     time_sync_ctrl.reset()
+                    time_sync_active.clear()
                     nav_state = "IDLE"
                     suppress_lcd_preview = False
+                    set_operation("idle")
 
                 # Okamžité vyjmutí příkazu z fronty mimo kritické TX okno RS485
                 if nav_state == "IDLE" and (not cmd_queue.empty() or pending_climate_mode is not None):
@@ -2052,6 +2096,7 @@ def main() -> int:
                 param_write_ctrl.reset()
                 service_read_ctrl.reset()
                 time_sync_ctrl.reset()
+                time_sync_active.clear()
                 suppress_lcd_preview = False
                 button_pressed = False
                 is_main_screen = False
@@ -2290,6 +2335,7 @@ def main() -> int:
                                 param_write_ctrl.reset()
                                 service_read_ctrl.reset()
                                 time_sync_ctrl.reset()
+                                time_sync_active.clear()
                                 suppress_lcd_preview = False
                                 button_pressed = False
                                 is_main_screen = False
