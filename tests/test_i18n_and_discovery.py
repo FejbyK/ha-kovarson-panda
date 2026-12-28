@@ -318,13 +318,16 @@ class TestI18nAndDiscovery(unittest.TestCase):
         now_val = [10.0]
         cmd_q = queue.Queue(maxsize=8)
         handler = panda_mqtt.build_command_handler(cfg, cmd_q, clock=lambda: now_val[0], lang="cs")
-        handler(None, None, SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=False))
+        handler(None, None,
+                SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=False))
         # Immediate duplicate debounced
         now_val[0] = 10.5
-        handler(None, None, SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=False))
+        handler(None, None,
+                SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=False))
         # Retained ignored
         now_val[0] = 20.0
-        handler(None, None, SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=True))
+        handler(None, None,
+                SimpleNamespace(topic="kovarson_panda/cmd/synchronizovat_cas", payload=b"PRESS", retain=True))
         self.assertEqual(cmd_q.get_nowait(), ("synchronizovat_cas", None))
         self.assertTrue(cmd_q.empty())
 
@@ -386,8 +389,10 @@ class TestI18nAndDiscovery(unittest.TestCase):
         # Duration/multiplier allow_off params expose min=0; pump temps expose select with VYP + °C
         feed_num = json.loads(fake_on.published["homeassistant/number/kovarson_panda/doba_podavani/config"])
         self.assertEqual(feed_num["min"], 0)
-        self.assertEqual(fake_on.published["homeassistant/number/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"], "")
-        tuv_sel = json.loads(fake_on.published["homeassistant/select/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"])
+        self.assertEqual(fake_on.published["homeassistant/number/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"],
+                         "")
+        tuv_sel = json.loads(
+            fake_on.published["homeassistant/select/kovarson_panda/teplota_vypnuti_cerpadla_tuv/config"])
         self.assertEqual(tuv_sel["options"][0], "VYP")
         self.assertEqual(tuv_sel["options"][1], "30 °C")
         self.assertEqual(tuv_sel["options"][-1], "80 °C")
@@ -406,13 +411,16 @@ class TestI18nAndDiscovery(unittest.TestCase):
             q_wh,
             on_rejected_param=lambda k: rejected.append(k),
         )
-        h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/water_heater_temperature", payload=b"55", retain=False))
+        h_wh(None, None,
+             SimpleNamespace(topic="kovarson_panda/cmd/water_heater_temperature", payload=b"55", retain=False))
         h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/water_heater_mode", payload=b"off", retain=False))
         h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/water_heater_mode", payload=b"eco", retain=False))
         h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/set_doba_podavani", payload=b"0", retain=False))
-        h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/set_teplota_vypnuti_cerpadla_tuv", payload=b"VYP", retain=False))
+        h_wh(None, None,
+             SimpleNamespace(topic="kovarson_panda/cmd/set_teplota_vypnuti_cerpadla_tuv", payload=b"VYP", retain=False))
         # Invalid gap value 3 for fan purge (allow_off, min=5) must reject & trigger callback
-        h_wh(None, None, SimpleNamespace(topic="kovarson_panda/cmd/set_doba_profouknuti_ventilatoru", payload=b"3", retain=False))
+        h_wh(None, None,
+             SimpleNamespace(topic="kovarson_panda/cmd/set_doba_profouknuti_ventilatoru", payload=b"3", retain=False))
 
         self.assertEqual(q_wh.get_nowait(), ("set_param", ("teplota_vypnuti_cerpadla_tuv", 55)))
         self.assertEqual(q_wh.get_nowait(), ("set_param", ("teplota_vypnuti_cerpadla_tuv", 0)))
@@ -495,7 +503,8 @@ class TestI18nAndDiscovery(unittest.TestCase):
             sens = json.loads(fake_off.published[f"homeassistant/sensor/kovarson_panda/{ro_key}/config"])
             self.assertEqual(sens["entity_category"], "diagnostic")
 
-        prio_bs = json.loads(fake_off.published["homeassistant/binary_sensor/kovarson_panda/priorita_tuv_nastaveni/config"])
+        prio_bs = json.loads(
+            fake_off.published["homeassistant/binary_sensor/kovarson_panda/priorita_tuv_nastaveni/config"])
         self.assertEqual(prio_bs["entity_category"], "diagnostic")
 
         for key, spec in panda_mqtt.SERVICE_WRITABLE_PARAMETERS.items():
@@ -657,11 +666,13 @@ class TestI18nAndDiscovery(unittest.TestCase):
             fake = FakeMqttClient()
             panda_mqtt.publish_discovery(
                 fake,
-                {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_parameter_write": False, "allow_service_write": True},
+                {"base_topic": "kovarson_panda", "allow_raw_buttons": False, "allow_parameter_write": False,
+                 "allow_service_write": True},
                 lang_code,
                 "kovarson_panda/availability",
             )
-            sel = json.loads(fake.published["homeassistant/select/kovarson_panda/teplota_zapnuti_cerpadla_podlahovky/config"])
+            sel = json.loads(
+                fake.published["homeassistant/select/kovarson_panda/teplota_zapnuti_cerpadla_podlahovky/config"])
             self.assertEqual(sel["options"][0], off_tok)
 
     def test_manual_control_discovery_commands_and_config(self):
@@ -719,11 +730,11 @@ class TestI18nAndDiscovery(unittest.TestCase):
             q_off,
         )
         for act, val in (
-            ("manual_mode", "ON"),
-            ("manual_feeder", "ON"),
-            ("manual_fan", "ON"),
-            ("manual_pump", "ON"),
-            ("manual_fan_speed", "30"),
+                ("manual_mode", "ON"),
+                ("manual_feeder", "ON"),
+                ("manual_fan", "ON"),
+                ("manual_pump", "ON"),
+                ("manual_fan_speed", "30"),
         ):
             self.assertEqual(d_off(act, val)[0], 403)
         self.assertTrue(q_off.empty())

@@ -1,6 +1,6 @@
-from dataclasses import dataclass
 import re
 import unicodedata
+from dataclasses import dataclass
 
 STATUS_BIT_FEEDER = 0x01
 STATUS_BIT_FAN = 0x02
@@ -141,7 +141,8 @@ _SHEAR_PIN_RE = re.compile(
     r"zavlack|\bz\s+vla\s*ck|zablok\w*\s+podav|pretiz\w*\s+podav|blok\w*\s+snek"
     r"|zawlecz|zablok\w*\s*podajn|feeder\s*jam|auger\s*jam|scherstift|blockiert"
 )
-_GENERIC_ALARM_RE = re.compile(r"\balarm\b|\bporucha\b|\bchyba\b|\bawaria\b|\bblad\b|\bfault\b|\berror\b|\bfehler\b|\bstorung\b")
+_GENERIC_ALARM_RE = re.compile(
+    r"\balarm\b|\bporucha\b|\bchyba\b|\bawaria\b|\bblad\b|\bfault\b|\berror\b|\bfehler\b|\bstorung\b")
 
 
 @dataclass(frozen=True)

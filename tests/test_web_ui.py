@@ -68,7 +68,7 @@ class TestWebUI(unittest.TestCase):
         _, next_snap = state.wait_for_update(after_op["seq"], timeout=0.2)
         self.assertIsNone(next_snap)
 
-    def _start_server(self, cfg_overrides=None, allowed_ips=None):
+    def _start_server(self, cfg_overrides=None, allowed_ips=None, **server_kwargs):
         cfg = {
             "base_topic": "kovarson_panda",
             "allow_raw_buttons": False,
@@ -94,17 +94,21 @@ class TestWebUI(unittest.TestCase):
             bind_host="127.0.0.1",
             port=0,
             allowed_ips=allowed_ips,
+            **server_kwargs,
         )
         server.start()
         return server, state, cmd_q
 
-    def _request(self, server, path, method="GET", body=None, content_type="application/json"):
+    def _request(self, server, path, method="GET", body=None, content_type="application/json", extra_headers=None):
         url = f"http://127.0.0.1:{server.server_port}{path}"
         headers = {}
         data = None
         if body is not None:
             data = body if isinstance(body, bytes) else body.encode("utf-8")
-            headers["Content-Type"] = content_type
+            if content_type is not None:
+                headers["Content-Type"] = content_type
+        if extra_headers:
+            headers.update(extra_headers)
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         try:
             with urllib.request.urlopen(req, timeout=3) as resp:
@@ -267,6 +271,139 @@ class TestWebUI(unittest.TestCase):
         finally:
             server.stop()
             t.join(timeout=1.0)
+
+    def test_security_headers_csrf_host_and_limits(self):
+        import socket
+
+        server, _, cmd_q = self._start_server(max_sse_clients=1, request_timeout=0.35)
+        try:
+            # 1. Security headers on HTML page
+            code, headers, _ = self._request(server, "/")
+            self.assertEqual(code, 200)
+            self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
+            self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
+            self.assertEqual(headers.get("X-Frame-Options"), "SAMEORIGIN")
+            self.assertEqual(headers.get("Cache-Control"), "no-store")
+            self.assertEqual(headers.get("Connection"), "close")
+            csp = headers.get("Content-Security-Policy", "")
+            self.assertIn("script-src 'sha256-", csp)
+            self.assertNotIn("script-src 'unsafe-inline'", csp)
+            self.assertIn("frame-ancestors 'self'", csp)
+
+            # 2. CSRF protections on POST /api/command
+            payload = json.dumps({"action": "nacist_teploty", "value": "PRESS"})
+            code, _, _ = self._request(server, "/api/command", method="POST", body=payload, content_type="text/plain")
+            self.assertEqual(code, 415)
+
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                content_type="application/x-www-form-urlencoded",
+            )
+            self.assertEqual(code, 415)
+
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                extra_headers={"Sec-Fetch-Site": "cross-site"},
+            )
+            self.assertEqual(code, 403)
+
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                extra_headers={"Sec-Fetch-Site": "same-site"},
+            )
+            self.assertEqual(code, 403)
+
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                extra_headers={"Origin": "https://evil.example"},
+            )
+            self.assertEqual(code, 403)
+
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                extra_headers={"Transfer-Encoding": "chunked"},
+            )
+            self.assertEqual(code, 411)
+
+            # Matching Origin & Sec-Fetch-Site: same-origin succeeds
+            code, _, _ = self._request(
+                server,
+                "/api/command",
+                method="POST",
+                body=payload,
+                extra_headers={
+                    "Origin": f"http://127.0.0.1:{server.server_port}",
+                    "Sec-Fetch-Site": "same-origin",
+                },
+            )
+            self.assertEqual(code, 200)
+            self.assertEqual(cmd_q.get_nowait(), ("nacist_teploty", None))
+
+            # 3. DNS rebinding defense in standalone loopback mode
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=2.0) as s:
+                s.sendall(b"GET /api/state HTTP/1.1\r\nHost: evil.example:8099\r\nConnection: close\r\n\r\n")
+                resp_raw = s.recv(4096)
+            self.assertIn(b"403", resp_raw.splitlines()[0])
+
+            # 4. Stalled POST body times out promptly instead of hanging forever
+            t0 = time.monotonic()
+            with socket.create_connection(("127.0.0.1", server.server_port), timeout=2.0) as s:
+                s.settimeout(2.0)
+                s.sendall(
+                    (
+                        f"POST /api/command HTTP/1.1\r\n"
+                        f"Host: 127.0.0.1:{server.server_port}\r\n"
+                        f"Content-Type: application/json\r\n"
+                        f"Content-Length: 50\r\n\r\n"
+                        f"{{\"action\":"
+                    ).encode("ascii")
+                )
+                # Server should close/timeout after ~0.35s
+                data = s.recv(4096)
+                self.assertEqual(data, b"")
+            self.assertLess(time.monotonic() - t0, 1.8)
+
+            # 5. SSE client limit (max_sse_clients=1) returns 503 on second stream
+            sse_ready = threading.Event()
+            sse_stop = threading.Event()
+
+            def hold_sse():
+                with socket.create_connection(("127.0.0.1", server.server_port), timeout=2.0) as s:
+                    s.settimeout(2.0)
+                    s.sendall(
+                        f"GET /api/events HTTP/1.1\r\nHost: 127.0.0.1:{server.server_port}\r\n\r\n".encode("ascii")
+                    )
+                    chunk = s.recv(4096)
+                    if b"200 OK" in chunk:
+                        sse_ready.set()
+                    sse_stop.wait(timeout=3.0)
+
+            t_sse = threading.Thread(target=hold_sse, daemon=True)
+            t_sse.start()
+            try:
+                self.assertTrue(sse_ready.wait(timeout=2.0))
+                code, _, _ = self._request(server, "/api/events")
+                self.assertEqual(code, 503)
+            finally:
+                sse_stop.set()
+                t_sse.join(timeout=2.0)
+        finally:
+            server.stop()
 
 
 if __name__ == "__main__":

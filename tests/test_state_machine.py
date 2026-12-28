@@ -1,7 +1,7 @@
-from datetime import datetime
 import os
 import sys
 import unittest
+from datetime import datetime
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kovarson_panda")))
 
@@ -240,9 +240,9 @@ class TestParameterWriteController(unittest.TestCase):
         t = 0.0
         # Pass 1 skips Nocni korekce and wraps back to main screen
         for snap, is_main in (
-            (("Pozadovana", "teplota", "kotle u.t.", "65°C"), False),
-            (("Ekonomicka", "korekce", "", "-5°C"), False),
-            (main_page, True),
+                (("Pozadovana", "teplota", "kotle u.t.", "65°C"), False),
+                (("Ekonomicka", "korekce", "", "-5°C"), False),
+                (main_page, True),
         ):
             _press_tx(ctrl, t, "sipka_nahoru")
             self.assertIsNone(ctrl.tick(t + 0.8, is_main, snap, self.tr))
@@ -279,9 +279,9 @@ class TestParameterWriteController(unittest.TestCase):
         outcome = None
         for pass_idx in range(2):
             for snap, is_main in (
-                (("Pozadovana", "teplota", "kotle u.t.", "65°C"), False),
-                (("Ekonomicka", "korekce", "", "-5°C"), False),
-                (main_page, True),
+                    (("Pozadovana", "teplota", "kotle u.t.", "65°C"), False),
+                    (("Ekonomicka", "korekce", "", "-5°C"), False),
+                    (main_page, True),
             ):
                 _press_tx(ctrl2, t, "sipka_nahoru")
                 outcome = ctrl2.tick(t + 0.8, is_main, snap, self.tr)
@@ -300,9 +300,9 @@ class TestParameterWriteController(unittest.TestCase):
     def test_service_menu_rejects_readonly_safety_and_language_params(self):
         ctrl = ParameterWriteController()
         for ro_key, val in (
-            ("servis_jazyk", 1),
-            ("teplota_podavace_alarm", 75),
-            ("maximalni_teplota", 85),
+                ("servis_jazyk", 1),
+                ("teplota_podavace_alarm", 75),
+                ("maximalni_teplota", 85),
         ):
             with self.subTest(key=ro_key):
                 self.assertFalse(ctrl.start(ro_key, val, True))
@@ -724,7 +724,8 @@ class TestTimeSyncController(unittest.TestCase):
         self.assertEqual(ctrl.state, "FIND_SEND_DOWN")
 
         _press_tx(ctrl, 16.0, "sipka_dolu")
-        self.assertIsNone(ctrl.tick(16.8, False, ("Nastaveni", "casu", "", "23:58 NE"), datetime(2026, 12, 27, 23, 59, 52)))
+        self.assertIsNone(
+            ctrl.tick(16.8, False, ("Nastaveni", "casu", "", "23:58 NE"), datetime(2026, 12, 27, 23, 59, 52)))
         _press_tx(ctrl, 17.0, "enter")
         hr_screen = ("Hodina", "", "", "23:")
         self.assertIsNone(ctrl.tick(17.8, False, hr_screen, datetime(2026, 12, 27, 23, 59, 53)))
@@ -812,7 +813,8 @@ class TestTimeSyncController(unittest.TestCase):
         self.assertEqual(ctrl.state, "FIND_SEND_DOWN")
 
         _press_tx(ctrl, 25.0, "sipka_dolu")
-        self.assertIsNone(ctrl.tick(25.8, False, ("Nastaveni", "casu", "", "9:48 PO"), datetime(2026, 12, 28, 10, 48, 51)))
+        self.assertIsNone(
+            ctrl.tick(25.8, False, ("Nastaveni", "casu", "", "9:48 PO"), datetime(2026, 12, 28, 10, 48, 51)))
         _press_tx(ctrl, 26.0, "enter")
         hr_screen = ("Hodina", "", "", "9:")
         self.assertIsNone(ctrl.tick(26.8, False, hr_screen, datetime(2026, 12, 28, 10, 48, 52)))
@@ -854,7 +856,8 @@ class TestTimeSyncController(unittest.TestCase):
         self.assertIsNone(ctrl.tick(36.7, False, day_screen, datetime(2026, 12, 28, 10, 49, 1)))
         self.assertIsNone(ctrl.tick(36.8, False, day_screen, datetime(2026, 12, 28, 10, 49, 1)))
         _press_tx(ctrl, 36.9, "zpet")
-        self.assertEqual(ctrl.tick(37.4, True, ("10:49 D/N", "", "", "Regulace"), datetime(2026, 12, 28, 10, 49, 1)), "done")
+        self.assertEqual(ctrl.tick(37.4, True, ("10:49 D/N", "", "", "Regulace"), datetime(2026, 12, 28, 10, 49, 1)),
+                         "done")
         self.assertIn("10:49", ctrl.last_message)
 
     def test_aborts_immediately_on_unexpected_edit_mode_in_field_inspect(self):
@@ -1037,9 +1040,9 @@ class TestManualControlController(unittest.TestCase):
         self.assertFalse(ctrl.start_toggle("feeder", True, in_manual_mode=True, status_byte=0x01))
 
         for dev, btn, bit in (
-            ("feeder", "zap_vyp", 0x01),
-            ("fan", "zpet", 0x02),
-            ("pump", "zmena_rezimu", 0x04),
+                ("feeder", "zap_vyp", 0x01),
+                ("fan", "zpet", 0x02),
+                ("pump", "zmena_rezimu", 0x04),
         ):
             with self.subTest(dev=dev):
                 self.assertTrue(ctrl.start_toggle(dev, True, in_manual_mode=True, status_byte=0x00))

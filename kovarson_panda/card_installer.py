@@ -6,8 +6,10 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import ssl
+import stat
 import struct
 import tempfile
 import threading
@@ -25,6 +27,9 @@ DEFAULT_HA_CONFIG_DIRS = ("/homeassistant", "/config")
 MAX_WS_HEADER_BYTES = 16384
 MAX_WS_MESSAGE_BYTES = 1024 * 1024
 MAX_WS_SKIP_MESSAGES = 32
+MAX_WS_CONTROL_FRAMES = 32
+MAX_WS_FRAGMENTS = 128
+_WS_STATUS_101_RE = re.compile(r"^HTTP/1\.[01]\s+101(?:\s|$)")
 
 
 class WebSocketError(Exception):
@@ -76,8 +81,8 @@ def find_ha_config_dir(candidates: tuple[str, ...] = DEFAULT_HA_CONFIG_DIRS) -> 
         if cand == "/config":
             # Avoid mistaking an unrelated /config directory (e.g. addon_config) for HA core config
             if not (
-                os.path.isfile(os.path.join(cand, "configuration.yaml"))
-                or os.path.isdir(os.path.join(cand, "www"))
+                    os.path.isfile(os.path.join(cand, "configuration.yaml"))
+                    or os.path.isdir(os.path.join(cand, "www"))
             ):
                 continue
         return cand
@@ -89,6 +94,52 @@ def _ensure_within_base(path: str, base_real: str, label: str) -> str:
     if real != base_real and not real.startswith(base_real + os.sep):
         raise ValueError(f"Cesta '{label}' ukazuje mimo složku konfigurace Home Assistantu.")
     return real
+
+
+def _safe_chmod_nofollow(path: str, mode: int, *, expect_dir: bool) -> None:
+    """Safely chmod a directory or regular file without following symlinks (prevents TOCTOU)."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    if expect_dir and hasattr(os, "O_DIRECTORY"):
+        flags |= os.O_DIRECTORY
+    fd = os.open(path, flags)
+    try:
+        st = os.fstat(fd)
+        if expect_dir and not stat.S_ISDIR(st.st_mode):
+            raise ValueError(f"Cesta '{path}' není složka.")
+        if not expect_dir and not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Cesta '{path}' není běžný soubor.")
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, mode)
+    finally:
+        os.close(fd)
+
+
+def _read_regular_file_nofollow(path: str) -> bytes | None:
+    """Read an existing regular file without following symlinks and ensure 0644 permissions."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        if os.path.islink(path):
+            raise ValueError(f"Cílový soubor '{path}' nesmí být symbolický odkaz.") from exc
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise ValueError(f"Cesta '{path}' existuje, ale není běžný soubor.")
+        if hasattr(os, "fchmod"):
+            try:
+                os.fchmod(fd, 0o644)
+            except OSError:
+                pass
+        with os.fdopen(fd, "rb") as f:
+            fd = -1
+            return f.read()
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def install_card_file(source_path: str, ha_config_dir: str) -> tuple[str, bytes, bool, bool]:
@@ -118,7 +169,7 @@ def install_card_file(source_path: str, ha_config_dir: str) -> tuple[str, bytes,
     if www_created:
         os.makedirs(www_dir, mode=0o755, exist_ok=True)
         try:
-            os.chmod(www_dir, 0o755)
+            _safe_chmod_nofollow(www_dir, 0o755, expect_dir=True)
         except OSError:
             pass
     www_real = _ensure_within_base(www_dir, base_real, "www")
@@ -130,7 +181,7 @@ def install_card_file(source_path: str, ha_config_dir: str) -> tuple[str, bytes,
         raise ValueError(f"Cesta '{target_dir}' existuje, ale není složka.")
     os.makedirs(target_dir, mode=0o755, exist_ok=True)
     try:
-        os.chmod(target_dir, 0o755)
+        _safe_chmod_nofollow(target_dir, 0o755, expect_dir=True)
     except OSError:
         pass
     _ensure_within_base(target_dir, www_real, CARD_SUBDIR)
@@ -139,32 +190,27 @@ def install_card_file(source_path: str, ha_config_dir: str) -> tuple[str, bytes,
     if os.path.islink(target_path):
         raise ValueError(f"Cílový soubor '{target_path}' nesmí být symbolický odkaz.")
 
-    if os.path.isfile(target_path):
-        try:
-            with open(target_path, "rb") as f:
-                if f.read() == card_bytes:
-                    try:
-                        os.chmod(target_path, 0o644)
-                    except OSError:
-                        pass
-                    return target_path, card_bytes, False, www_created
-        except OSError:
-            pass
+    existing_bytes = _read_regular_file_nofollow(target_path)
+    if existing_bytes == card_bytes:
+        return target_path, card_bytes, False, www_created
 
     tmp_path = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="wb",
-            dir=target_dir,
-            prefix=f".{CARD_FILENAME}.",
-            suffix=".tmp",
-            delete=False,
+                mode="wb",
+                dir=target_dir,
+                prefix=f".{CARD_FILENAME}.",
+                suffix=".tmp",
+                delete=False,
         ) as tf:
             tmp_path = tf.name
             tf.write(card_bytes)
             tf.flush()
+            if hasattr(os, "fchmod"):
+                os.fchmod(tf.fileno(), 0o644)
+            else:
+                os.chmod(tmp_path, 0o644)
             os.fsync(tf.fileno())
-        os.chmod(tmp_path, 0o644)
         os.replace(tmp_path, target_path)
         tmp_path = None
     finally:
@@ -181,10 +227,10 @@ class _MinimalWebSocketClient:
     """Zero-dependency RFC 6455 WebSocket client for short-lived HA Supervisor API calls."""
 
     def __init__(
-        self,
-        url: str,
-        headers: dict[str, str] | None = None,
-        timeout: float = 10.0,
+            self,
+            url: str,
+            headers: dict[str, str] | None = None,
+            timeout: float = 10.0,
     ) -> None:
         self.url = url
         self.headers = dict(headers or {})
@@ -200,6 +246,8 @@ class _MinimalWebSocketClient:
         self.close()
 
     def connect(self) -> None:
+        if any(ord(ch) < 32 or ch.isspace() for ch in str(self.url or "")):
+            raise ValueError("WebSocket URL obsahuje nepovolené bílé nebo řídicí znaky.")
         parsed = urlparse(self.url)
         scheme = parsed.scheme.lower()
         if scheme not in ("ws", "wss"):
@@ -214,12 +262,16 @@ class _MinimalWebSocketClient:
             path = f"{path}?{parsed.query}"
         host_for_hdr = f"[{host}]" if ":" in host else host
         host_header = host_for_hdr if port == default_port else f"{host_for_hdr}:{port}"
+        if any(ch in path or ch in host_header for ch in ("\r", "\n", " ", "\t")):
+            raise ValueError("WebSocket URL obsahuje nepovolené řídicí znaky.")
 
+        deadline = time.monotonic() + self.timeout
         raw_sock = socket.create_connection((host, port), timeout=self.timeout)
         raw_sock.settimeout(self.timeout)
         try:
             if scheme == "wss":
                 ctx = ssl.create_default_context()
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
                 sock: socket.socket = ctx.wrap_socket(raw_sock, server_hostname=host)
             else:
                 sock = raw_sock
@@ -248,6 +300,10 @@ class _MinimalWebSocketClient:
 
             # Read HTTP handshake response, keeping any trailing WebSocket frame bytes in _rx_buf
             while b"\r\n\r\n" not in self._rx_buf:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Vypršel časový limit pro WebSocket handshake.")
+                sock.settimeout(remaining)
                 chunk = sock.recv(4096)
                 if not chunk:
                     raise WebSocketError("Spojení ukončeno během WebSocket handshake.")
@@ -260,7 +316,7 @@ class _MinimalWebSocketClient:
             del self._rx_buf[: sep_idx + 4]
 
             lines = header_raw.split("\r\n")
-            if not lines or " 101 " not in f"{lines[0]} ":
+            if not lines or not _WS_STATUS_101_RE.match(lines[0]):
                 status_line = lines[0] if lines else ""
                 raise WebSocketError(f"WebSocket handshake odmítnut ({status_line}).")
 
@@ -270,6 +326,11 @@ class _MinimalWebSocketClient:
                     k, v = line.split(":", 1)
                     resp_headers[k.strip().lower()] = v.strip()
 
+            if resp_headers.get("upgrade", "").lower() != "websocket":
+                raise WebSocketError("Chybí nebo neplatná hlavička Upgrade v WebSocket handshake.")
+            conn_tokens = {tok.strip().lower() for tok in resp_headers.get("connection", "").split(",")}
+            if "upgrade" not in conn_tokens:
+                raise WebSocketError("Chybí nebo neplatná hlavička Connection v WebSocket handshake.")
             if resp_headers.get("sec-websocket-accept") != expected_accept:
                 raise WebSocketError("Neplatná hlavička Sec-WebSocket-Accept v WebSocket handshake.")
         except BaseException:
@@ -286,10 +347,15 @@ class _MinimalWebSocketClient:
                     pass
             raise
 
-    def _recv_exact(self, n: int) -> bytes:
+    def _recv_exact(self, n: int, deadline: float | None = None) -> bytes:
         if self._sock is None:
             raise WebSocketError("WebSocket není připojen.")
         while len(self._rx_buf) < n:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Vypršel celkový časový limit čtení WebSocket zprávy.")
+                self._sock.settimeout(remaining)
             chunk = self._sock.recv(max(4096, n - len(self._rx_buf)))
             if not chunk:
                 raise WebSocketError("WebSocket spojení bylo předčasně uzavřeno.")
@@ -324,25 +390,36 @@ class _MinimalWebSocketClient:
         message_chunks: list[bytes] = []
         message_opcode: int | None = None
         total_len = 0
+        control_frames = 0
+        data_frames = 0
+        deadline = time.monotonic() + self.timeout
 
         while True:
-            b0, b1 = self._recv_exact(2)
+            b0, b1 = self._recv_exact(2, deadline=deadline)
+            if b0 & 0x70:
+                raise WebSocketError("Neočekávané RSV bity v WebSocket rámci.")
             fin = bool(b0 & 0x80)
             opcode = b0 & 0x0F
             masked = bool(b1 & 0x80)
+            if masked:
+                raise WebSocketError("Server poslal nepovoleně maskovaný WebSocket rámec.")
             length = b1 & 0x7F
             if length == 126:
-                length = struct.unpack("!H", self._recv_exact(2))[0]
+                length = struct.unpack("!H", self._recv_exact(2, deadline=deadline))[0]
             elif length == 127:
-                length = struct.unpack("!Q", self._recv_exact(8))[0]
+                length = struct.unpack("!Q", self._recv_exact(8, deadline=deadline))[0]
+
+            if opcode >= 0x8:
+                if not fin or length > 125:
+                    raise WebSocketError("Neplatný řídicí WebSocket rámec.")
+                control_frames += 1
+                if control_frames > MAX_WS_CONTROL_FRAMES:
+                    raise WebSocketError("Překročen limit řídicích WebSocket rámců.")
 
             if length > MAX_WS_MESSAGE_BYTES or (total_len + length) > MAX_WS_MESSAGE_BYTES:
                 raise WebSocketError("WebSocket zpráva překročila maximální povolenou velikost.")
 
-            mask_key = self._recv_exact(4) if masked else b""
-            payload = self._recv_exact(length) if length else b""
-            if masked and payload:
-                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            payload = self._recv_exact(length, deadline=deadline) if length else b""
 
             if opcode == 0x9:  # Ping
                 self._send_frame(0xA, payload[:125])
@@ -355,6 +432,10 @@ class _MinimalWebSocketClient:
                 except OSError:
                     pass
                 raise WebSocketError("Server uzavřel WebSocket spojení.")
+
+            data_frames += 1
+            if data_frames > MAX_WS_FRAGMENTS:
+                raise WebSocketError("Překročen maximální počet fragmentů WebSocket zprávy.")
 
             if opcode in (0x1, 0x2):
                 if message_opcode is not None:
@@ -420,10 +501,10 @@ def _ws_call(ws: _MinimalWebSocketClient, msg_id: int, payload: dict) -> object:
 
 
 def register_lovelace_resource(
-    target_url: str,
-    supervisor_token: str,
-    ws_url: str = SUPERVISOR_CORE_WS_URL,
-    timeout: float = 10.0,
+        target_url: str,
+        supervisor_token: str,
+        ws_url: str = SUPERVISOR_CORE_WS_URL,
+        timeout: float = 10.0,
 ) -> tuple[str, str]:
     """Ensure target_url is registered as a Lovelace JS module resource in Home Assistant.
 
@@ -550,20 +631,14 @@ def register_lovelace_resource(
         return status, f"Lovelace zdroj je již aktuální ({target_url}){dup_note}"
 
 
-def auto_install_lovelace_card(
-    addon_version: str,
-    supervisor_token: str | None,
-    source_path: str | None = None,
-    ha_config_dir: str | None = None,
-    ws_url: str = SUPERVISOR_CORE_WS_URL,
-    timeout: float = 10.0,
-    max_attempts: int = 3,
-    retry_delay: float = 2.0,
-    stop_event: threading.Event | None = None,
+def prepare_card_file(
+        addon_version: str,
+        source_path: str | None = None,
+        ha_config_dir: str | None = None,
 ) -> dict:
-    """Copy kovarson-panda-card.js to HA /www and register it as a Lovelace resource.
+    """Copy kovarson-panda-card.js to HA /www without performing any network calls.
 
-    Best-effort: logs clear diagnostics and never raises so add-on startup is never blocked.
+    Intended to run during the brief root startup phase before dropping privileges.
     """
     src = source_path or os.path.join(os.path.dirname(os.path.abspath(__file__)), CARD_FILENAME)
     cfg_dir = ha_config_dir if ha_config_dir is not None else find_ha_config_dir()
@@ -592,19 +667,38 @@ def auto_install_lovelace_card(
             "jednou restartujte Home Assistant Core."
         )
 
+    return {
+        "ok": True,
+        "file_status": "updated" if file_updated else "unchanged",
+        "resource_status": "pending",
+        "target_path": target_path,
+        "target_url": target_url,
+        "www_created": www_created,
+    }
+
+
+def register_prepared_card_resource(
+        prep_result: dict,
+        supervisor_token: str | None,
+        ws_url: str = SUPERVISOR_CORE_WS_URL,
+        timeout: float = 10.0,
+        max_attempts: int = 3,
+        retry_delay: float = 2.0,
+        stop_event: threading.Event | None = None,
+) -> dict:
+    """Register an already-copied Lovelace card via HA WebSocket API (runs unprivileged)."""
+    if not prep_result.get("ok") or not prep_result.get("target_url"):
+        return dict(prep_result)
+
+    result = dict(prep_result)
+    target_url = str(result["target_url"])
     if not supervisor_token:
         print(
             f"[CARD] Bez SUPERVISOR_TOKEN nelze zaregistrovat Lovelace zdroj automaticky – "
             f"přidejte ručně {target_url} (JavaScript modul)."
         )
-        return {
-            "ok": True,
-            "file_status": "updated" if file_updated else "unchanged",
-            "resource_status": "skipped",
-            "target_path": target_path,
-            "target_url": target_url,
-            "www_created": www_created,
-        }
+        result["resource_status"] = "skipped"
+        return result
 
     attempts = max(1, int(max_attempts))
     last_exc: Exception | None = None
@@ -617,18 +711,13 @@ def auto_install_lovelace_card(
                 timeout=timeout,
             )
             print(f"[CARD] {res_msg}")
-            return {
-                "ok": True,
-                "file_status": "updated" if file_updated else "unchanged",
-                "resource_status": res_status,
-                "target_path": target_path,
-                "target_url": target_url,
-                "www_created": www_created,
-            }
+            result["ok"] = True
+            result["resource_status"] = res_status
+            return result
         except (WebSocketAuthError, WebSocketCommandError, ValueError) as exc:
             last_exc = exc
             break
-        except (OSError, WebSocketError) as exc:
+        except (OSError, TimeoutError, WebSocketError) as exc:
             last_exc = exc
             if attempt < attempts:
                 if stop_event is not None:
@@ -641,12 +730,38 @@ def auto_install_lovelace_card(
         f"[CARD] Varování: automatická registrace Lovelace zdroje se nezdařila ({last_exc}). "
         f"Soubor je připraven na {target_url} – v případě potřeby jej přidejte v Nastavení → Ovládací panely → Zdroje."
     )
-    return {
-        "ok": False,
-        "file_status": "updated" if file_updated else "unchanged",
-        "resource_status": "error",
-        "target_path": target_path,
-        "target_url": target_url,
-        "www_created": www_created,
-        "error": str(last_exc) if last_exc else "",
-    }
+    result["ok"] = False
+    result["resource_status"] = "error"
+    result["error"] = str(last_exc) if last_exc else ""
+    return result
+
+
+def auto_install_lovelace_card(
+        addon_version: str,
+        supervisor_token: str | None,
+        source_path: str | None = None,
+        ha_config_dir: str | None = None,
+        ws_url: str = SUPERVISOR_CORE_WS_URL,
+        timeout: float = 10.0,
+        max_attempts: int = 3,
+        retry_delay: float = 2.0,
+        stop_event: threading.Event | None = None,
+) -> dict:
+    """Copy kovarson-panda-card.js to HA /www and register it as a Lovelace resource.
+
+    Best-effort: logs clear diagnostics and never raises so add-on startup is never blocked.
+    """
+    prep = prepare_card_file(
+        addon_version=addon_version,
+        source_path=source_path,
+        ha_config_dir=ha_config_dir,
+    )
+    return register_prepared_card_resource(
+        prep,
+        supervisor_token=supervisor_token,
+        ws_url=ws_url,
+        timeout=timeout,
+        max_attempts=max_attempts,
+        retry_delay=retry_delay,
+        stop_event=stop_event,
+    )

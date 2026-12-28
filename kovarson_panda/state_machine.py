@@ -116,7 +116,8 @@ class PresetModeController:
                 return None
             if is_main_screen and cur and cur != self.prev_code:
                 self.stall_retries = 0
-                if cur in self.seen_codes or len(self.seen_codes) >= self.MAX_UNIQUE_MODES or self.steps >= self.MAX_STEPS:
+                if cur in self.seen_codes or len(
+                        self.seen_codes) >= self.MAX_UNIQUE_MODES or self.steps >= self.MAX_STEPS:
                     seen_list = ", ".join(sorted(self.seen_codes))
                     self.last_message = (
                         f"režim {self.target_code} není v cyklu kotle dostupný "
@@ -400,12 +401,12 @@ class ParameterWriteController:
         self.state = "RETURN_SEND_HOME"
 
     def tick(
-        self,
-        now: float,
-        is_main_screen: bool,
-        stable_snapshot: tuple[str, str, str, str] | None,
-        tr: dict,
-        edit_mode: bool = False,
+            self,
+            now: float,
+            is_main_screen: bool,
+            stable_snapshot: tuple[str, str, str, str] | None,
+            tr: dict,
+            edit_mode: bool = False,
     ) -> str | None:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
@@ -432,9 +433,9 @@ class ParameterWriteController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_find_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_find_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -491,18 +492,18 @@ class ParameterWriteController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._service_entry_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._service_entry_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
 
             if (
-                stable_snapshot is None
-                or stable_snapshot == self._service_entry_snap
-                or is_main_screen
-                or is_pin_prompt_page(stable_snapshot)
+                    stable_snapshot is None
+                    or stable_snapshot == self._service_entry_snap
+                    or is_main_screen
+                    or is_pin_prompt_page(stable_snapshot)
             ):
                 self.last_message = (
                     f"servisní menu vyžaduje PIN nebo se nepodařilo otevřít pro zápis {self.param_key}."
@@ -549,15 +550,15 @@ class ParameterWriteController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_find_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_find_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
 
             if self._is_service_menu and (
-                is_main_screen or (stable_snapshot is not None and is_service_menu_page(stable_snapshot))
+                    is_main_screen or (stable_snapshot is not None and is_service_menu_page(stable_snapshot))
             ):
                 self.last_message = (
                     f"servisní menu bylo neočekávaně opuštěno při hledání {self.param_key}."
@@ -598,10 +599,10 @@ class ParameterWriteController:
 
             if self._is_service_menu:
                 wrapped = (
-                    self.find_steps > 2
-                    and stable_snapshot is not None
-                    and self._service_sub_first_title
-                    and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._service_sub_first_title
+                        self.find_steps > 2
+                        and stable_snapshot is not None
+                        and self._service_sub_first_title
+                        and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._service_sub_first_title
                 )
                 if wrapped:
                     if self.find_passes + 1 < self.MAX_FIND_PASSES:
@@ -661,9 +662,9 @@ class ParameterWriteController:
                 return None
 
             if (
-                self._confirmed_live_val is not None
-                and self._confirmed_live_val != self._prev_step_val
-                and now >= self._edit_step_sent_at + self.EDIT_STEP_MIN_WAIT_S
+                    self._confirmed_live_val is not None
+                    and self._confirmed_live_val != self._prev_step_val
+                    and now >= self._edit_step_sent_at + self.EDIT_STEP_MIN_WAIT_S
             ):
                 new_val = self._confirmed_live_val
                 self.current_val = new_val
@@ -681,8 +682,8 @@ class ParameterWriteController:
                     return None
 
                 crossed = (
-                    (self._step_dir == "sipka_nahoru" and new_val > self.target_val)
-                    or (self._step_dir == "sipka_dolu" and new_val < self.target_val)
+                        (self._step_dir == "sipka_nahoru" and new_val > self.target_val)
+                        or (self._step_dir == "sipka_dolu" and new_val < self.target_val)
                 )
                 if crossed:
                     self.reversals += 1
@@ -976,10 +977,10 @@ class TimeSyncController:
 
     @staticmethod
     def _estimate_lead_seconds(
-        drift_minutes: int | None,
-        is_main_screen: bool = True,
-        target_dt=None,
-        candidate_dt=None,
+            drift_minutes: int | None,
+            is_main_screen: bool = True,
+            target_dt=None,
+            candidate_dt=None,
     ) -> float:
         if drift_minutes is None:
             return 11.0 if is_main_screen else 12.0
@@ -1001,10 +1002,10 @@ class TimeSyncController:
         return float(min(35.0, max(9.0, round(base + hour_overhead + min_overhead, 1))))
 
     def start(
-        self,
-        is_main_screen: bool,
-        wait_for_minute_boundary: bool = True,
-        initial_drift_minutes: int | None = None,
+            self,
+            is_main_screen: bool,
+            wait_for_minute_boundary: bool = True,
+            initial_drift_minutes: int | None = None,
     ) -> bool:
         self.reset()
         self.wait_for_minute_boundary = bool(wait_for_minute_boundary)
@@ -1072,12 +1073,12 @@ class TimeSyncController:
         self.state = "RETURN_SEND_HOME"
 
     def tick(
-        self,
-        now: float,
-        is_main_screen: bool,
-        stable_snapshot: tuple[str, str, str, str] | None,
-        target_dt,
-        edit_mode: bool = False,
+            self,
+            now: float,
+            is_main_screen: bool,
+            stable_snapshot: tuple[str, str, str, str] | None,
+            target_dt,
+            edit_mode: bool = False,
     ) -> str | None:
         eff_dt = self.commit_dt if self.commit_dt is not None else target_dt
 
@@ -1088,7 +1089,8 @@ class TimeSyncController:
                 lead = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen, target_dt, candidate)
                 if (candidate - target_dt).total_seconds() < lead:
                     candidate += timedelta(minutes=1)
-                    lead = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen, target_dt, candidate)
+                    lead = self._estimate_lead_seconds(self._initial_drift_minutes, is_main_screen, target_dt,
+                                                       candidate)
                 self.lead_s = lead
                 self.commit_dt = candidate
                 wait_s = max(0, int(round((self.commit_dt - target_dt).total_seconds() - self.lead_s)))
@@ -1129,9 +1131,9 @@ class TimeSyncController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_find_snap
-                and now >= self._step_sent_at + 0.35
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_find_snap
+                    and now >= self._step_sent_at + 0.35
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -1153,9 +1155,9 @@ class TimeSyncController:
                 self.find_same_count += 1
 
             if (
-                (self.find_steps > 1 and is_main_screen)
-                or self.find_same_count >= 3
-                or self.find_steps >= self.MAX_FIND_STEPS
+                    (self.find_steps > 1 and is_main_screen)
+                    or self.find_same_count >= 3
+                    or self.find_steps >= self.MAX_FIND_STEPS
             ):
                 self.last_message = f"stránka nastavení času nebyla v menu nalezena ({self.find_steps} stránek)."
                 if is_main_screen:
@@ -1176,9 +1178,9 @@ class TimeSyncController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._submenu_enter_prev_snap
-                and now >= self._step_sent_at + 0.35
+                    stable_snapshot is not None
+                    and stable_snapshot != self._submenu_enter_prev_snap
+                    and now >= self._step_sent_at + 0.35
             )
             if now >= self.wait_until or early_ready:
                 self.wait_until = now + 0.5
@@ -1262,9 +1264,9 @@ class TimeSyncController:
                 if self.current_val == target_val:
                     self._abort_after_save = False
                     if (
-                        field_name == "minute"
-                        and self.wait_for_minute_boundary
-                        and self.commit_dt is not None
+                            field_name == "minute"
+                            and self.wait_for_minute_boundary
+                            and self.commit_dt is not None
                     ):
                         if target_dt > self.commit_dt + timedelta(seconds=2) and not self._commit_slipped:
                             self._commit_slipped = True
@@ -1308,9 +1310,9 @@ class TimeSyncController:
 
         elif self.state == "FIELD_EDIT_WAIT_COMMIT":
             if (
-                self.commit_dt is None
-                or target_dt >= self.commit_dt - timedelta(milliseconds=250)
-                or (now - self._commit_wait_started_at) >= self.COMMIT_WAIT_TIMEOUT_S
+                    self.commit_dt is None
+                    or target_dt >= self.commit_dt - timedelta(milliseconds=250)
+                    or (now - self._commit_wait_started_at) >= self.COMMIT_WAIT_TIMEOUT_S
             ):
                 self.press_count = 0
                 self.state = "FIELD_EDIT_SAVE_SEND"
@@ -1345,17 +1347,17 @@ class TimeSyncController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._prev_field_snap
-                and now >= self._step_sent_at + 0.35
+                    stable_snapshot is not None
+                    and stable_snapshot != self._prev_field_snap
+                    and now >= self._step_sent_at + 0.35
             )
             if now >= self.wait_until or early_ready:
                 if (
-                    stable_snapshot is not None
-                    and self._prev_field_snap is not None
-                    and self._prev_field_title_norm
-                    and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._prev_field_title_norm
-                    and stable_snapshot[3] != self._prev_field_snap[3]
+                        stable_snapshot is not None
+                        and self._prev_field_snap is not None
+                        and self._prev_field_title_norm
+                        and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._prev_field_title_norm
+                        and stable_snapshot[3] != self._prev_field_snap[3]
                 ):
                     self.last_message = (
                         "hodnota pole času se změnila bez přechodu na další pole — bezpečně ruším bez uložení."
@@ -1572,12 +1574,12 @@ class ServiceMenuReadController:
         self.state = "RETURN_SEND_HOME"
 
     def tick(
-        self,
-        now: float,
-        is_main_screen: bool,
-        stable_snapshot: tuple[str, str, str, str] | None,
-        on_page=None,
-        edit_mode: bool = False,
+            self,
+            now: float,
+            is_main_screen: bool,
+            stable_snapshot: tuple[str, str, str, str] | None,
+            on_page=None,
+            edit_mode: bool = False,
     ) -> str | None:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
@@ -1602,9 +1604,9 @@ class ServiceMenuReadController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -1659,18 +1661,18 @@ class ServiceMenuReadController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._entry_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._entry_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
 
             if (
-                stable_snapshot is None
-                or stable_snapshot == self._entry_snap
-                or is_main_screen
-                or is_pin_prompt_page(stable_snapshot)
+                    stable_snapshot is None
+                    or stable_snapshot == self._entry_snap
+                    or is_main_screen
+                    or is_pin_prompt_page(stable_snapshot)
             ):
                 self.last_message = "Servisní menu vyžaduje PIN nebo se nepodařilo otevřít."
                 if is_main_screen:
@@ -1698,9 +1700,9 @@ class ServiceMenuReadController:
                 self._enter_return_home("aborted")
                 return None
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -1718,10 +1720,10 @@ class ServiceMenuReadController:
             elif stable_snapshot is not None:
                 cur_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
                 if (
-                    self._last_title_norm
-                    and cur_title_norm == self._last_title_norm
-                    and self._last_snap is not None
-                    and stable_snapshot[3] != self._last_snap[3]
+                        self._last_title_norm
+                        and cur_title_norm == self._last_title_norm
+                        and self._last_snap is not None
+                        and stable_snapshot[3] != self._last_snap[3]
                 ):
                     self.last_message = (
                         "Hodnota stránky se změnila bez posunu menu (editační režim) — okamžitě ruším bez uložení."
@@ -1729,9 +1731,9 @@ class ServiceMenuReadController:
                     self._enter_return_home("aborted")
                     return None
                 if (
-                    self.pages_visited >= 2
-                    and self._first_submenu_title_norm
-                    and cur_title_norm == self._first_submenu_title_norm
+                        self.pages_visited >= 2
+                        and self._first_submenu_title_norm
+                        and cur_title_norm == self._first_submenu_title_norm
                 ):
                     self.last_message = f"Načítání servisních parametrů dokončeno ({self.pages_visited} stránek)."
                     self._enter_return_home("done")
@@ -1946,11 +1948,11 @@ class ManualControlController:
         self.wait_until = 0.0
 
     def start_mode(
-        self,
-        enable: bool,
-        is_main_screen: bool,
-        stable_snapshot: tuple[str, str, str, str] | None,
-        edit_mode: bool,
+            self,
+            enable: bool,
+            is_main_screen: bool,
+            stable_snapshot: tuple[str, str, str, str] | None,
+            edit_mode: bool,
     ) -> bool:
         self.reset()
         self.final_fan_pct = None
@@ -1984,11 +1986,11 @@ class ManualControlController:
         return True
 
     def start_toggle(
-        self,
-        device: str,
-        target_on: bool,
-        in_manual_mode: bool,
-        status_byte: int,
+            self,
+            device: str,
+            target_on: bool,
+            in_manual_mode: bool,
+            status_byte: int,
     ) -> bool:
         self.reset()
         self.final_fan_pct = None
@@ -2016,11 +2018,11 @@ class ManualControlController:
         return True
 
     def start_fan_speed(
-        self,
-        target_pct: int,
-        in_manual_mode: bool,
-        status_byte: int,
-        snapshot: tuple[str, str, str, str] | None,
+            self,
+            target_pct: int,
+            in_manual_mode: bool,
+            status_byte: int,
+            snapshot: tuple[str, str, str, str] | None,
     ) -> bool:
         self.reset()
         self.final_fan_pct = None
@@ -2079,12 +2081,12 @@ class ManualControlController:
             self._confirmed_live_pct = pct
 
     def tick(
-        self,
-        now: float,
-        is_main_screen: bool,
-        stable_snapshot: tuple[str, str, str, str] | None,
-        edit_mode: bool,
-        status_byte: int,
+            self,
+            now: float,
+            is_main_screen: bool,
+            stable_snapshot: tuple[str, str, str, str] | None,
+            edit_mode: bool,
+            status_byte: int,
     ) -> str | None:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
@@ -2113,9 +2115,9 @@ class ManualControlController:
                 self.reset()
                 return "aborted"
             early_ready = (
-                stable_snapshot is not None
-                and stable_snapshot != self._last_find_snap
-                and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
+                    stable_snapshot is not None
+                    and stable_snapshot != self._last_find_snap
+                    and now >= self._step_sent_at + self.FIND_MIN_WAIT_S
             )
             if not (now >= self.wait_until or early_ready):
                 return None
@@ -2237,17 +2239,17 @@ class ManualControlController:
 
         elif self.state == "FAN_STEP_WAIT":
             if (
-                not edit_mode
-                or not (status_byte & STATUS_BIT_FAN)
-                or (stable_snapshot is not None and not is_manual_control_page(stable_snapshot))
+                    not edit_mode
+                    or not (status_byte & STATUS_BIT_FAN)
+                    or (stable_snapshot is not None and not is_manual_control_page(stable_snapshot))
             ):
                 self.last_message = "ventilátor nebo ruční ovládání bylo vypnuto během změny otáček."
                 self.reset()
                 return "aborted"
             if (
-                self._confirmed_live_pct is not None
-                and self._confirmed_live_pct != self._prev_step_pct
-                and now >= self._step_sent_at + self.FAN_STEP_MIN_WAIT_S
+                    self._confirmed_live_pct is not None
+                    and self._confirmed_live_pct != self._prev_step_pct
+                    and now >= self._step_sent_at + self.FAN_STEP_MIN_WAIT_S
             ):
                 new_pct = self._confirmed_live_pct
                 self.current_pct = new_pct
@@ -2258,8 +2260,8 @@ class ManualControlController:
                     self.reset()
                     return "done"
                 crossed = (
-                    (self._step_dir == "sipka_nahoru" and new_pct > self.target_pct)
-                    or (self._step_dir == "sipka_dolu" and new_pct < self.target_pct)
+                        (self._step_dir == "sipka_nahoru" and new_pct > self.target_pct)
+                        or (self._step_dir == "sipka_dolu" and new_pct < self.target_pct)
                 )
                 if crossed:
                     self.reversals += 1
@@ -2389,11 +2391,8 @@ from boiler_logic import (  # noqa: E402
     DAY_KEYS_ORDER,
     MENU_SEARCH_UP_PARAMS,
     SERVICE_MENU_SEARCH_UP_PARAMS,
-    SERVICE_WRITABLE_PARAMETERS,
-    WRITABLE_PARAMETERS,
     circular_step_direction,
     extract_editable_param_value,
-    extract_numeric_param_value,
     get_writable_param_spec,
     is_manual_control_page,
     is_pin_prompt_page,

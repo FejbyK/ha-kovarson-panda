@@ -47,11 +47,21 @@ profile kovarson_panda flags=(attach_disconnected,mediate_deleted) {
   /app/ r,
   /app/** r,
 
-  # Add-on configuration & optional custom MQTT CA certificates (read-only)
+  # Add-on configuration & optional custom MQTT CA certificates (read-only; deny TLS private keys)
   /data/ r,
   /data/options.json r,
   /ssl/ r,
   /ssl/** r,
+  deny /ssl/*.key r,
+  deny /ssl/**/*.key r,
+  deny /ssl/*privkey* r,
+  deny /ssl/**/*privkey* r,
+  deny /ssl/*-key.pem r,
+  deny /ssl/**/*-key.pem r,
+  deny /ssl/*_key.pem r,
+  deny /ssl/**/*_key.pem r,
+  deny /ssl/key.pem r,
+  deny /ssl/**/key.pem r,
 
   # Home Assistant config mount (homeassistant_config:rw):
   # Kernel-enforced restriction to ONLY the Lovelace card directory under www/
@@ -113,6 +123,6 @@ profile kovarson_panda flags=(attach_disconnected,mediate_deleted) {
   @{PROC}/sys/crypto/fips_enabled r,
   @{PROC}/sys/kernel/random/** r,
   @{PROC}/sys/net/ipv4/ip_local_port_range r,
-  /tmp/ rw,
-  /tmp/** rwk,
+  /tmp/ r,
+  owner /tmp/** rwk,
 }

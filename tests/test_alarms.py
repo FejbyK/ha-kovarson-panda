@@ -172,10 +172,10 @@ class TestAlarmsDetection(unittest.TestCase):
 
     def test_manual_control_screens_no_false_alarm(self):
         for snap in (
-            ("Rucni", "ovladani", "50%", ""),
-            ("Rucni", "ovladani", "", ""),
-            ("Manual", "control", "48%", ""),
-            ("Handbetrieb", "", "20%", ""),
+                ("Rucni", "ovladani", "50%", ""),
+                ("Rucni", "ovladani", "", ""),
+                ("Manual", "control", "48%", ""),
+                ("Handbetrieb", "", "20%", ""),
         ):
             with self.subTest(snap=snap):
                 self.assertIsNone(detect_alarm(snap, is_main_screen=False))

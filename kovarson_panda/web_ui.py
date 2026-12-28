@@ -1,18 +1,27 @@
 """Self-contained Home Assistant Ingress Web UI for Kovarson Panda (photorealistic panel & diagnostics API)."""
 
+import base64
+import hashlib
+import json
+import os
+import re
+import socket
+import threading
 from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import json
-import os
-import threading
 from typing import Callable
+from urllib.parse import urlparse
 
 from boiler_logic import SERVICE_WRITABLE_PARAMETERS, WRITABLE_PARAMETERS
 
 MAX_BODY_BYTES = 512
 DEFAULT_INGRESS_PORT = 8099
+HTTP_REQUEST_TIMEOUT = 10.0
+MAX_CONCURRENT_CONNECTIONS = 32
+MAX_SSE_CLIENTS = 8
 HA_INGRESS_ALLOWED_IPS = frozenset({"172.30.32.2", "127.0.0.1", "::1"})
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def _normalize_client_ip(addr: str) -> str:
@@ -22,14 +31,28 @@ def _normalize_client_ip(addr: str) -> str:
     return ip
 
 
+def _is_loopback_host_header(host_header: str) -> bool:
+    raw = str(host_header or "").strip()
+    if not raw or any(ch.isspace() or ord(ch) < 32 for ch in raw):
+        return False
+    try:
+        parsed = urlparse(f"http://{raw}")
+        _ = parsed.port
+    except ValueError:
+        return False
+    if parsed.username is not None or parsed.password is not None or parsed.path or parsed.query or parsed.fragment:
+        return False
+    return (parsed.hostname or "").lower() in _LOOPBACK_HOSTS
+
+
 class WebUIState:
     """Thread-safe shared state and ring-buffer diagnostics log for the Ingress Web UI."""
 
     def __init__(
-        self,
-        tr: dict | None = None,
-        config_info: dict | None = None,
-        max_diag_entries: int = 150,
+            self,
+            tr: dict | None = None,
+            config_info: dict | None = None,
+            max_diag_entries: int = 150,
     ) -> None:
         self._lock = threading.Lock()
         self._cond = threading.Condition(self._lock)
@@ -517,7 +540,7 @@ svg#panda-unit {
     <!-- Status Indicator Stripes & Icons -->
     <!-- Row 1: Feeder (podavac) -->
     <g transform="translate(390, 128)">
-      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
       <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <g stroke="#2c2f33" stroke-linecap="round" fill="none">
         <line x1="-10" y1="-4.2" x2="10" y2="-4.2" stroke-width="1.35"/>
@@ -525,12 +548,12 @@ svg#panda-unit {
         <line x1="-10" y1="0" x2="10" y2="0" stroke-width="0.9"/>
         <path d="M-8.5 3.6 L-5.2 -3.6 M-4.6 3.6 L-1.3 -3.6 M-0.7 3.6 L2.6 -3.6 M3.2 3.6 L6.5 -3.6 M7.1 3.6 L9.6 -2.0" stroke-width="1.55"/>
       </g>
-      <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
+      <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 2: Fan (ventilator) -->
     <g transform="translate(390, 178)">
-      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
       <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <g fill="#2c2f33">
         <path d="M-0.8 -1.8 C-1.8 -6.6 1.8 -11.0 6.2 -9.4 C8.8 -8.4 8.6 -4.6 5.2 -2.6 C3.4 -1.5 1.2 -1.2 -0.8 -1.8 Z"/>
@@ -540,12 +563,12 @@ svg#panda-unit {
         <circle cx="0" cy="0" r="2.4"/>
       </g>
       <circle cx="0" cy="0" r="0.9" fill="#f1efe8"/>
-      <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
+      <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 3: Pumps bar (CH / Floor / DHW / Circ) -->
     <g transform="translate(390, 229)">
-      <rect x="12" y="-8" width="174" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <rect x="6" y="-6.2" width="176" height="12.4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
       <!-- Main inline pump icon -->
       <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <g stroke="#2c2f33" fill="none" stroke-linecap="round">
@@ -563,7 +586,7 @@ svg#panda-unit {
 
       <!-- 1. CH Radiator Pump (cerpadlo) -->
       <g transform="translate(52, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
         <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
         <path d="M-9.5 -4.2 H7.2 M-7.2 4.2 H9.5" stroke="#2c2f33" stroke-width="1.25" stroke-linecap="round"/>
         <g fill="#f1efe8" stroke="#2c2f33" stroke-width="1">
@@ -573,20 +596,20 @@ svg#panda-unit {
           <rect x="2.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
           <rect x="5.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
         </g>
-        <circle id="led-cerpadlo" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+        <circle id="led-cerpadlo" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
       </g>
       <!-- 2. Underfloor Pump (cerpadlo_podlahovky) -->
       <g transform="translate(94, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
         <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
         <path d="M-9.5 -2.5 L9.5 -2.5" stroke="#2c2f33" stroke-width="1.8" stroke-linecap="round"/>
         <path d="M-7.2 7.2 C-8.2 4.8 -5.4 3.4 -6.4 -0.2 M-3.6 7.2 C-4.6 4.8 -1.8 3.4 -2.8 -0.2 M0.0 7.2 C-1.0 4.8 1.8 3.4 0.8 -0.2 M3.6 7.2 C2.6 4.8 5.4 3.4 4.4 -0.2 M7.2 7.2 C6.2 4.8 9.0 3.4 8.0 -0.2"
               fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round"/>
-        <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+        <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
       </g>
       <!-- 3. DHW Faucet Pump (cerpadlo_tuv) -->
       <g transform="translate(136, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
         <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
         <g fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">
           <path d="M9.5 -2.6 H-2.8 C-5.4 -2.6 -7.0 -1.0 -7.0 1.4 V2.2 H-4.0 V1.2 C-4.0 0.6 -3.5 0.4 -2.6 0.4 H9.5"/>
@@ -594,11 +617,11 @@ svg#panda-unit {
           <line x1="-2.2" y1="-6.5" x2="5.2" y2="-6.5" stroke-width="1.6"/>
         </g>
         <path d="M-5.5 3.0 C-3.6 5.6 -3.8 8.3 -5.5 8.3 C-7.2 8.3 -7.4 5.6 -5.5 3.0 Z" fill="#2c2f33"/>
-        <circle id="led-cerpadlo_tuv" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+        <circle id="led-cerpadlo_tuv" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
       </g>
       <!-- 4. Secondary Circulation Pump (cerpadlo_cirkulace) -->
       <g transform="translate(178, 0)">
-        <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+        <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
         <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
         <g transform="rotate(0)">
           <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
@@ -612,29 +635,29 @@ svg#panda-unit {
           <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
           <polygon points="5.9,4.1 2.7,3.6 6.2,1.2" fill="#2c2f33"/>
         </g>
-        <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+        <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
       </g>
     </g>
 
     <!-- Row 4: Room Thermostat (pokojovy_termostat) -->
     <g transform="translate(390, 280)">
-      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
       <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <path d="M-2.2 2.5 V-6.3 A2.2 2.2 0 0 1 2.2 -6.3 V2.5 A3.7 3.7 0 1 1 -2.2 2.5 Z" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.25"/>
       <path d="M2.2 -6.2 H4.2 M2.2 -3.7 H4.2 M2.2 -1.2 H4.2" stroke="#2c2f33" stroke-width="1.05" stroke-linecap="round"/>
       <rect x="-0.9" y="-2.5" width="1.8" height="7.0" fill="#2c2f33"/>
       <circle cx="0" cy="5.2" r="2.2" fill="#2c2f33"/>
-      <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+      <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- Row 5: Alarm (alarm / alarm_dioda) -->
     <g transform="translate(390, 328)">
-      <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+      <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
       <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
       <circle cx="0" cy="0" r="9.8" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
       <path d="M-1.5 -6.2 L1.5 -6.2 L1.0 1.4 L-1.0 1.4 Z" fill="#2c2f33"/>
       <circle cx="0" cy="4.6" r="1.6" fill="#2c2f33"/>
-      <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+      <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
     </g>
 
     <!-- PANDA wordmark bottom center-right -->
@@ -643,12 +666,12 @@ svg#panda-unit {
     <text x="498" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Control Unit</text>
 
     <!-- Recessed 3-digit 7-segment LED temperature window -->
-    <g transform="translate(480, 126)">
-      <rect x="0" y="0" width="98" height="54" rx="5" fill="#1b1414" stroke="#5b5c5f" stroke-width="2.2"/>
-      <rect x="3" y="3" width="92" height="48" rx="3" fill="#241616"/>
-      <g id="seg-display" transform="translate(8, 8)"></g>
-      <rect x="3" y="3" width="92" height="48" rx="3" fill="url(#glass-sheen)" pointer-events="none"/>
-      <text x="103" y="21" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="800" fill="#2c2f33">°C</text>
+    <g transform="translate(480, 137)">
+      <rect x="0" y="0" width="98" height="46" rx="5" fill="#1b1414" stroke="#5b5c5f" stroke-width="2.2"/>
+      <rect x="3" y="3" width="92" height="40" rx="3" fill="#241616"/>
+      <g id="seg-display" transform="translate(9.5, 7.8)"></g>
+      <rect x="3" y="3" width="92" height="40" rx="3" fill="url(#glass-sheen)" pointer-events="none"/>
+      <text x="103" y="19" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="800" fill="#2c2f33">°C</text>
     </g>
 
     <!-- Recessed 4-line STN LCD Display -->
@@ -794,13 +817,13 @@ svg#panda-unit {
     "-": "g", " ": ""
   };
   const SEG_POLYS = {
-    a: "4,0 18,0 15,3.4 7,3.4",
-    b: "18.5,1 21,3.5 19.6,16 17,17.2 15.2,15 16.4,4.2",
-    c: "17.2,19 19.2,20.4 17.8,33.2 15,35.6 13.4,32.6 14.6,21.2",
-    d: "3.2,33 14.6,33 13.8,36.5 1.8,36.5",
-    e: "2.4,19.4 4.8,21.2 3.6,32.4 0.8,34.4 0.2,32.6 1.6,20.6",
-    f: "3.6,1.2 6.4,4.2 5.2,15.2 2.4,17.2 0.8,15.6 2.2,3.4",
-    g: "3.6,16.8 15.4,16.8 16.8,18.4 15,20 3.2,20 1.8,18.4"
+    a: "4,0 18,0 15.2,3 6.8,3",
+    b: "18.5,0.8 20.8,3 19.6,13.4 17.2,14.6 15.5,12.8 16.5,3.6",
+    c: "17.2,15.9 19.1,17.2 17.9,27.8 15.3,29.8 14,27 14.7,17.7",
+    d: "4,27.5 13.2,27.5 14.2,30.5 2,30.5",
+    e: "2.4,16.2 4.7,17.7 3.6,27.1 1,28.8 0.3,27.3 1.6,17.2",
+    f: "3.6,1 6.2,3.6 5.1,12.8 2.5,14.5 1,13.1 2.2,3",
+    g: "3.6,13.8 15.5,13.8 16.8,15.25 15.1,16.7 3.3,16.7 2,15.25"
   };
 
   function buildSevenSeg() {
@@ -819,9 +842,9 @@ svg#panda-unit {
       }
       if (i < 2) {
         const dp = document.createElementNS(NS, "circle");
-        dp.setAttribute("cx", "22.2");
-        dp.setAttribute("cy", "34.6");
-        dp.setAttribute("r", "2.1");
+        dp.setAttribute("cx", "22.4");
+        dp.setAttribute("cy", "28.8");
+        dp.setAttribute("r", "1.9");
         dp.setAttribute("class", "seg-off");
         dp.id = `dp-${i}`;
         g.appendChild(dp);
@@ -930,7 +953,10 @@ svg#panda-unit {
     try {
       const resp = await fetch("./api/command", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Requested-With": "fetch",
+        },
         body: JSON.stringify({ action: btnName, value: "PRESS" }),
       });
       if (!resp.ok) {
@@ -1113,22 +1139,46 @@ svg#panda-unit {
 """
 
 
+def _build_index_csp(html: str) -> str:
+    m = re.search(r"<script>(.*?)</script>", html, re.DOTALL)
+    if not m:
+        raise RuntimeError("Missing inline script in _INDEX_HTML")
+    digest = base64.b64encode(hashlib.sha256(m.group(1).encode("utf-8")).digest()).decode("ascii")
+    return (
+        f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; "
+        "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'self'"
+    )
+
+
+_INDEX_CSP = _build_index_csp(_INDEX_HTML)
+_API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+
 class WebUIServer:
     """HTTP + SSE server serving the Home Assistant Ingress panel."""
 
     def __init__(
-        self,
-        state: WebUIState,
-        dispatch_command: Callable[[str, object], tuple[int, str]],
-        bind_host: str = "0.0.0.0",
-        port: int = DEFAULT_INGRESS_PORT,
-        allowed_ips: set[str] | frozenset[str] | None = None,
+            self,
+            state: WebUIState,
+            dispatch_command: Callable[[str, object], tuple[int, str]],
+            bind_host: str = "0.0.0.0",
+            port: int = DEFAULT_INGRESS_PORT,
+            allowed_ips: set[str] | frozenset[str] | None = None,
+            max_connections: int = MAX_CONCURRENT_CONNECTIONS,
+            max_sse_clients: int = MAX_SSE_CLIENTS,
+            request_timeout: float = HTTP_REQUEST_TIMEOUT,
     ) -> None:
         self.state = state
         self.dispatch_command = dispatch_command
         self.bind_host = bind_host
         self.port = int(port)
-        self.allowed_ips = frozenset(_normalize_client_ip(ip) for ip in allowed_ips) if allowed_ips is not None else None
+        self.allowed_ips = frozenset(
+            _normalize_client_ip(ip) for ip in allowed_ips) if allowed_ips is not None else None
+        self.max_connections = max(1, int(max_connections))
+        self.max_sse_clients = max(1, int(max_sse_clients))
+        self.request_timeout = float(request_timeout)
+        self._sse_sem = threading.BoundedSemaphore(self.max_sse_clients)
         self._httpd: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
 
@@ -1142,19 +1192,55 @@ class WebUIServer:
         state = self.state
         dispatch = self.dispatch_command
         allowed_ips = self.allowed_ips
+        enforce_loopback_host = allowed_ips is None and _normalize_client_ip(self.bind_host).lower() in _LOOPBACK_HOSTS
+        sse_sem = self._sse_sem
+        req_timeout = self.request_timeout
 
         class Handler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
+            timeout = req_timeout
 
             def log_message(self, format, *args):  # noqa: A002
                 return
 
             def _check_access(self) -> bool:
-                if allowed_ips is None:
-                    return True
-                client_ip = _normalize_client_ip(self.client_address[0] if self.client_address else "")
-                if client_ip not in allowed_ips:
-                    self._send_json(403, {"ok": False, "message": "Forbidden"})
+                if allowed_ips is not None:
+                    client_ip = _normalize_client_ip(self.client_address[0] if self.client_address else "")
+                    if client_ip not in allowed_ips:
+                        self._send_json(403, {"ok": False, "message": "Forbidden"})
+                        return False
+                elif enforce_loopback_host:
+                    if not _is_loopback_host_header(self.headers.get("Host") or ""):
+                        self._send_json(403, {"ok": False, "message": "Forbidden host"})
+                        return False
+                return True
+
+            def _check_post_security(self) -> bool:
+                content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if content_type != "application/json":
+                    self._send_json(415, {"ok": False, "message": "Content-Type must be application/json"})
+                    return False
+
+                sec_fetch_site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+                if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+                    self._send_json(403, {"ok": False, "message": "Cross-site request forbidden"})
+                    return False
+
+                origin = (self.headers.get("Origin") or "").strip()
+                if origin:
+                    parsed_origin = urlparse(origin)
+                    host_hdr = (self.headers.get("Host") or "").strip().lower()
+                    if (
+                            parsed_origin.scheme.lower() not in ("http", "https")
+                            or not parsed_origin.netloc
+                            or not host_hdr
+                            or parsed_origin.netloc.lower() != host_hdr
+                    ):
+                        self._send_json(403, {"ok": False, "message": "Origin mismatch"})
+                        return False
+
+                if self.headers.get("Transfer-Encoding"):
+                    self._send_json(411, {"ok": False, "message": "Transfer-Encoding not supported"})
                     return False
                 return True
 
@@ -1164,8 +1250,14 @@ class WebUIServer:
                     return raw.rstrip("/")
                 return raw or "/"
 
-            def _send_common_headers(self, no_store: bool = False) -> None:
+            def _send_common_headers(self, no_store: bool = False, csp: str | None = None) -> None:
+                self.close_connection = True
+                self.send_header("Connection", "close")
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                if csp:
+                    self.send_header("Content-Security-Policy", csp)
                 if no_store:
                     self.send_header("Cache-Control", "no-store")
 
@@ -1174,7 +1266,7 @@ class WebUIServer:
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.send_header("Content-Length", str(len(body)))
-                self._send_common_headers(no_store=True)
+                self._send_common_headers(no_store=True, csp=_API_CSP)
                 if extra_headers:
                     for k, v in extra_headers.items():
                         self.send_header(k, v)
@@ -1190,7 +1282,7 @@ class WebUIServer:
                     self.send_response(200)
                     self.send_header("Content-Type", "text/html; charset=utf-8")
                     self.send_header("Content-Length", str(len(body)))
-                    self._send_common_headers(no_store=False)
+                    self._send_common_headers(no_store=True, csp=_INDEX_CSP)
                     self.end_headers()
                     self.wfile.write(body)
                 elif path == "/api/state":
@@ -1218,7 +1310,7 @@ class WebUIServer:
                         "Content-Disposition",
                         'attachment; filename="kovarson-panda-card.js"',
                     )
-                    self._send_common_headers(no_store=False)
+                    self._send_common_headers(no_store=False, csp=_API_CSP)
                     self.end_headers()
                     self.wfile.write(body)
                 elif path == "/api/events":
@@ -1227,13 +1319,15 @@ class WebUIServer:
                     self._send_json(404, {"ok": False, "message": "Not found"})
 
             def _handle_sse(self) -> None:
-                self.send_response(200)
-                self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-                self.send_header("Connection", "close")
-                self.send_header("X-Accel-Buffering", "no")
-                self._send_common_headers(no_store=True)
-                self.end_headers()
+                if not sse_sem.acquire(blocking=False):
+                    self._send_json(503, {"ok": False, "message": "Too many event stream clients"})
+                    return
                 try:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self._send_common_headers(no_store=True, csp=_API_CSP)
+                    self.end_headers()
                     snap = state.get_snapshot()
                     last_seq = snap["seq"]
                     self.wfile.write(f"data: {json.dumps(snap, ensure_ascii=False)}\n\n".encode("utf-8"))
@@ -1248,15 +1342,20 @@ class WebUIServer:
                             last_seq = new_seq
                             self.wfile.write(f"data: {json.dumps(next_snap, ensure_ascii=False)}\n\n".encode("utf-8"))
                         self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError, OSError):
+                except (BrokenPipeError, ConnectionResetError, TimeoutError, socket.timeout, OSError):
                     return
+                finally:
+                    sse_sem.release()
 
             def do_POST(self) -> None:  # noqa: N802
+                self.close_connection = True
                 if not self._check_access():
                     return
                 path = self._normalized_path()
                 if path != "/api/command":
                     self._send_json(404, {"ok": False, "message": "Not found"})
+                    return
+                if not self._check_post_security():
                     return
                 try:
                     length = int(self.headers.get("Content-Length") or "0")
@@ -1269,7 +1368,14 @@ class WebUIServer:
                 if length > MAX_BODY_BYTES:
                     self._send_json(413, {"ok": False, "message": "Request body too large"})
                     return
-                raw = self.rfile.read(length)
+                try:
+                    raw = self.rfile.read(length)
+                except (TimeoutError, socket.timeout, OSError):
+                    self.close_connection = True
+                    return
+                if len(raw) != length:
+                    self._send_json(400, {"ok": False, "message": "Incomplete request body"})
+                    return
                 try:
                     data = json.loads(raw.decode("utf-8"))
                 except (UnicodeDecodeError, ValueError):
@@ -1289,9 +1395,45 @@ class WebUIServer:
         if self._httpd is not None:
             return
 
+        max_conns = self.max_connections
+        busy_body = b'{"ok": false, "message": "Too many connections"}'
+        busy_resp = (
+                b"HTTP/1.1 503 Service Unavailable\r\n"
+                b"Content-Type: application/json; charset=utf-8\r\n"
+                + f"Content-Length: {len(busy_body)}\r\n".encode("ascii")
+                + b"Connection: close\r\n\r\n"
+                + busy_body
+        )
+
         class _ReusableHTTPServer(ThreadingHTTPServer):
             allow_reuse_address = True
             daemon_threads = True
+
+            def __init__(self, server_address, RequestHandlerClass):
+                self._conn_sem = threading.BoundedSemaphore(max_conns)
+                super().__init__(server_address, RequestHandlerClass)
+
+            def process_request(self, request, client_address):
+                if not self._conn_sem.acquire(blocking=False):
+                    try:
+                        request.settimeout(1.0)
+                        request.sendall(busy_resp)
+                    except OSError:
+                        pass
+                    finally:
+                        self.shutdown_request(request)
+                    return
+                try:
+                    super().process_request(request, client_address)
+                except BaseException:
+                    self._conn_sem.release()
+                    raise
+
+            def process_request_thread(self, request, client_address):
+                try:
+                    super().process_request_thread(request, client_address)
+                finally:
+                    self._conn_sem.release()
 
         self._httpd = _ReusableHTTPServer((self.bind_host, self.port), self._build_handler())
         self._thread = threading.Thread(

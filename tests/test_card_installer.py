@@ -78,14 +78,14 @@ class FakeHAWebSocketServer:
     """Minimal RFC 6455 test server simulating Home Assistant Supervisor's /core/websocket."""
 
     def __init__(
-        self,
-        expected_token: str = "test-supervisor-token",
-        initial_resources: list[dict] | None = None,
-        yaml_mode: bool = False,
-        coalesce_auth_required: bool = True,
-        send_ping_before_list: bool = False,
-        fragment_list_response: bool = False,
-        fail_first_n_accepts: int = 0,
+            self,
+            expected_token: str = "test-supervisor-token",
+            initial_resources: list[dict] | None = None,
+            yaml_mode: bool = False,
+            coalesce_auth_required: bool = True,
+            send_ping_before_list: bool = False,
+            fragment_list_response: bool = False,
+            fail_first_n_accepts: int = 0,
     ) -> None:
         self.expected_token = expected_token
         self.resources: list[dict] = [dict(r) for r in (initial_resources or [])]
@@ -198,7 +198,8 @@ class FakeHAWebSocketServer:
                 )
             )
             return
-        conn.sendall(_encode_server_frame(0x1, json.dumps({"type": "auth_ok", "ha_version": "2026.3.0"}).encode("utf-8")))
+        conn.sendall(
+            _encode_server_frame(0x1, json.dumps({"type": "auth_ok", "ha_version": "2026.3.0"}).encode("utf-8")))
 
         while not self._stop.is_set():
             op, payload = _recv_client_frame(conn, buf)
@@ -221,7 +222,8 @@ class FakeHAWebSocketServer:
                     pong_op, pong_payload = _recv_client_frame(conn, buf)
                     if pong_op == 0xA:
                         self.received_pongs.append(pong_payload)
-                resp = json.dumps({"id": msg_id, "type": "result", "success": True, "result": self.resources}).encode("utf-8")
+                resp = json.dumps({"id": msg_id, "type": "result", "success": True, "result": self.resources}).encode(
+                    "utf-8")
                 if self.fragment_list_response and len(resp) > 10:
                     mid = len(resp) // 2
                     conn.sendall(_encode_server_frame(0x1, resp[:mid], fin=False))
@@ -508,11 +510,15 @@ class TestCardInstaller(unittest.TestCase):
 
         self.assertIn('slug: "kovarson_panda"', cfg_text)
         self.assertIn("apparmor: true", cfg_text)
+        self.assertIn("panel_admin: true", cfg_text)
         self.assertIn("#include <tunables/global>", aa_text)
         self.assertIn("profile kovarson_panda flags=(attach_disconnected,mediate_deleted)", aa_text)
         self.assertIn("#include <abstractions/base>", aa_text)
         self.assertIn("/homeassistant/www/kovarson_panda/** rwk,", aa_text)
         self.assertNotIn("/homeassistant/**", aa_text)
+        self.assertIn("deny /ssl/*.key r,", aa_text)
+        self.assertIn("deny /ssl/*privkey* r,", aa_text)
+        self.assertIn("owner /tmp/** rwk,", aa_text)
         self.assertIn("/dev/ttyUSB* rwk,", aa_text)
         self.assertIn("/sys/devices/**/latency_timer rw,", aa_text)
         self.assertIn("deny network raw,", aa_text)
@@ -534,6 +540,117 @@ class TestCardInstaller(unittest.TestCase):
             )
             self.assertEqual(names.returncode, 0, msg=names.stderr or names.stdout)
             self.assertEqual(names.stdout.strip().splitlines(), ["kovarson_panda"])
+
+    def test_two_phase_card_install_and_websocket_hardening(self):
+        real_card = os.path.abspath(
+            os.path.join(os.path.dirname(__file__), "..", "kovarson_panda", "kovarson-panda-card.js")
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            ha_cfg = os.path.join(tmp, "homeassistant")
+            os.makedirs(os.path.join(ha_cfg, "www"))
+
+            # Phase 1: file copy only (zero network)
+            prep = card_installer.prepare_card_file("1.14.0", source_path=real_card, ha_config_dir=ha_cfg)
+            self.assertTrue(prep["ok"])
+            self.assertEqual(prep["file_status"], "updated")
+            self.assertEqual(prep["resource_status"], "pending")
+
+            # Phase 2: WS registration after privilege drop
+            srv = FakeHAWebSocketServer()
+            srv.start()
+            try:
+                reg = card_installer.register_prepared_card_resource(
+                    prep, "test-supervisor-token", ws_url=srv.url
+                )
+                self.assertTrue(reg["ok"])
+                self.assertEqual(reg["resource_status"], "created")
+                self.assertEqual(len(srv.resources), 1)
+            finally:
+                srv.stop()
+
+        # CRLF in WebSocket URL is rejected
+        with self.assertRaises(ValueError):
+            with card_installer._MinimalWebSocketClient("ws://127.0.0.1:80/foo\r\nInjected: 1"):
+                pass
+
+        # Malicious WS server sending endless Ping frames is rejected by MAX_WS_CONTROL_FRAMES
+        srv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv_sock.bind(("127.0.0.1", 0))
+        srv_sock.listen(1)
+        port = srv_sock.getsockname()[1]
+
+        ping_done = threading.Event()
+
+        def ping_flood_server():
+            conn, _ = srv_sock.accept()
+            try:
+                conn.settimeout(2.0)
+                buf = bytearray()
+                while b"\r\n\r\n" not in buf:
+                    buf.extend(conn.recv(4096))
+                raw_hdr = bytes(buf[: buf.index(b"\r\n\r\n")]).decode("iso-8859-1")
+                headers = {}
+                for line in raw_hdr.split("\r\n")[1:]:
+                    if ":" in line:
+                        k, v = line.split(":", 1)
+                        headers[k.strip().lower()] = v.strip()
+                accept = base64.b64encode(
+                    hashlib.sha1((headers["sec-websocket-key"] + card_installer.WS_GUID).encode("ascii")).digest()
+                ).decode("ascii")
+                conn.sendall(
+                    (
+                        "HTTP/1.1 101 Switching Protocols\r\n"
+                        "Upgrade: websocket\r\n"
+                        "Connection: Upgrade\r\n"
+                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
+                    ).encode("ascii")
+                )
+                for _ in range(card_installer.MAX_WS_CONTROL_FRAMES + 5):
+                    conn.sendall(_encode_server_frame(0x9, b"p"))
+                ping_done.wait(timeout=2.0)
+            except OSError:
+                pass
+            finally:
+                conn.close()
+                srv_sock.close()
+
+        t = threading.Thread(target=ping_flood_server, daemon=True)
+        t.start()
+        try:
+            with card_installer._MinimalWebSocketClient(f"ws://127.0.0.1:{port}/ws", timeout=2.0) as ws:
+                with self.assertRaises(card_installer.WebSocketError):
+                    ws.recv_text()
+        finally:
+            ping_done.set()
+            t.join(timeout=2.0)
+
+        # Malicious WS server returning HTTP 200 with "101" in reason phrase is rejected
+        srv_sock2 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv_sock2.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv_sock2.bind(("127.0.0.1", 0))
+        srv_sock2.listen(1)
+        port2 = srv_sock2.getsockname()[1]
+
+        def fake_200_server():
+            conn, _ = srv_sock2.accept()
+            try:
+                conn.recv(4096)
+                conn.sendall(b"HTTP/1.1 200 Error 101 OK\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
+            except OSError:
+                pass
+            finally:
+                conn.close()
+                srv_sock2.close()
+
+        t2 = threading.Thread(target=fake_200_server, daemon=True)
+        t2.start()
+        try:
+            with self.assertRaises(card_installer.WebSocketError):
+                with card_installer._MinimalWebSocketClient(f"ws://127.0.0.1:{port2}/ws", timeout=2.0):
+                    pass
+        finally:
+            t2.join(timeout=2.0)
 
 
 if __name__ == "__main__":

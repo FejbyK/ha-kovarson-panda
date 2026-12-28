@@ -13,70 +13,70 @@
  */
 
 const PANDA_SEG_MAP = {
-  "0": "abcdef",
-  "1": "bc",
-  "2": "abged",
-  "3": "abgcd",
-  "4": "fgbc",
-  "5": "afgcd",
-  "6": "afgedc",
-  "7": "abc",
-  "8": "abcdefg",
-  "9": "abcdfg",
-  "-": "g",
-  " ": "",
+    "0": "abcdef",
+    "1": "bc",
+    "2": "abged",
+    "3": "abgcd",
+    "4": "fgbc",
+    "5": "afgcd",
+    "6": "afgedc",
+    "7": "abc",
+    "8": "abcdefg",
+    "9": "abcdfg",
+    "-": "g",
+    " ": "",
 };
 
 const PANDA_SEG_POLYS = {
-  a: "4,0 18,0 15,3.4 7,3.4",
-  b: "18.5,1 21,3.5 19.6,16 17,17.2 15.2,15 16.4,4.2",
-  c: "17.2,19 19.2,20.4 17.8,33.2 15,35.6 13.4,32.6 14.6,21.2",
-  d: "3.2,33 14.6,33 13.8,36.5 1.8,36.5",
-  e: "2.4,19.4 4.8,21.2 3.6,32.4 0.8,34.4 0.2,32.6 1.6,20.6",
-  f: "3.6,1.2 6.4,4.2 5.2,15.2 2.4,17.2 0.8,15.6 2.2,3.4",
-  g: "3.6,16.8 15.4,16.8 16.8,18.4 15,20 3.2,20 1.8,18.4",
+    a: "4,0 18,0 15.2,3 6.8,3",
+    b: "18.5,0.8 20.8,3 19.6,13.4 17.2,14.6 15.5,12.8 16.5,3.6",
+    c: "17.2,15.9 19.1,17.2 17.9,27.8 15.3,29.8 14,27 14.7,17.7",
+    d: "4,27.5 13.2,27.5 14.2,30.5 2,30.5",
+    e: "2.4,16.2 4.7,17.7 3.6,27.1 1,28.8 0.3,27.3 1.6,17.2",
+    f: "3.6,1 6.2,3.6 5.1,12.8 2.5,14.5 1,13.1 2.2,3",
+    g: "3.6,13.8 15.5,13.8 16.8,15.25 15.1,16.7 3.3,16.7 2,15.25",
 };
 
 const PANDA_LED_BITS = {
-  podavac: 0x01,
-  ventilator: 0x02,
-  cerpadlo: 0x04,
-  cerpadlo_tuv: 0x08,
-  cerpadlo_podlahovky: 0x10,
-  cerpadlo_cirkulace: 0x20,
-  pokojovy_termostat: 0x40,
-  alarm_dioda: 0x80,
+    podavac: 0x01,
+    ventilator: 0x02,
+    cerpadlo: 0x04,
+    cerpadlo_tuv: 0x08,
+    cerpadlo_podlahovky: 0x10,
+    cerpadlo_cirkulace: 0x20,
+    pokojovy_termostat: 0x40,
+    alarm_dioda: 0x80,
 };
 
 const PANDA_LED_IDS = [
-  "podavac",
-  "ventilator",
-  "cerpadlo",
-  "cerpadlo_podlahovky",
-  "cerpadlo_tuv",
-  "cerpadlo_cirkulace",
-  "pokojovy_termostat",
-  "alarm",
+    "podavac",
+    "ventilator",
+    "cerpadlo",
+    "cerpadlo_podlahovky",
+    "cerpadlo_tuv",
+    "cerpadlo_cirkulace",
+    "pokojovy_termostat",
+    "alarm",
 ];
 
 const PANDA_RED_LEDS = new Set(["pokojovy_termostat", "alarm"]);
 
 const PANDA_BUTTON_ICONS = {
-  sipka_nahoru: "mdi:arrow-up-bold",
-  sipka_dolu: "mdi:arrow-down-bold",
-  zpet: "mdi:home",
-  enter: "mdi:keyboard-return",
-  zmena_rezimu: "mdi:tune",
-  zap_vyp: "mdi:power",
+    sipka_nahoru: "mdi:arrow-up-bold",
+    sipka_dolu: "mdi:arrow-down-bold",
+    zpet: "mdi:home",
+    enter: "mdi:keyboard-return",
+    zmena_rezimu: "mdi:tune",
+    zap_vyp: "mdi:power",
 };
 
 const PANDA_BUTTON_SUFFIXES = {
-  sipka_nahoru: /sipka_nahoru|arrow_up|up$/,
-  sipka_dolu: /sipka_dolu|arrow_down|down$/,
-  zpet: /zpet|back|home$/,
-  enter: /enter|ok$/,
-  zmena_rezimu: /zmena_rezimu|change_mode|mode$/,
-  zap_vyp: /zap_vyp|power$/,
+    sipka_nahoru: /sipka_nahoru|arrow_up|up$/,
+    sipka_dolu: /sipka_dolu|arrow_down|down$/,
+    zpet: /zpet|back|home$/,
+    enter: /enter|ok$/,
+    zmena_rezimu: /zmena_rezimu|change_mode|mode$/,
+    zap_vyp: /zap_vyp|power$/,
 };
 
 const PANDA_CARD_TEMPLATE = `
@@ -347,7 +347,7 @@ const PANDA_CARD_TEMPLATE = `
 
         <!-- Row 1: Feeder (podavac) -->
         <g transform="translate(390, 128)">
-          <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+          <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
           <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
           <g stroke="#2c2f33" stroke-linecap="round" fill="none">
             <line x1="-10" y1="-4.2" x2="10" y2="-4.2" stroke-width="1.35"/>
@@ -355,12 +355,12 @@ const PANDA_CARD_TEMPLATE = `
             <line x1="-10" y1="0" x2="10" y2="0" stroke-width="0.9"/>
             <path d="M-8.5 3.6 L-5.2 -3.6 M-4.6 3.6 L-1.3 -3.6 M-0.7 3.6 L2.6 -3.6 M3.2 3.6 L6.5 -3.6 M7.1 3.6 L9.6 -2.0" stroke-width="1.55"/>
           </g>
-          <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
+          <circle id="led-podavac" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
         </g>
 
         <!-- Row 2: Fan (ventilator) -->
         <g transform="translate(390, 178)">
-          <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+          <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
           <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
           <g fill="#2c2f33">
             <path d="M-0.8 -1.8 C-1.8 -6.6 1.8 -11.0 6.2 -9.4 C8.8 -8.4 8.6 -4.6 5.2 -2.6 C3.4 -1.5 1.2 -1.2 -0.8 -1.8 Z"/>
@@ -370,12 +370,12 @@ const PANDA_CARD_TEMPLATE = `
             <circle cx="0" cy="0" r="2.4"/>
           </g>
           <circle cx="0" cy="0" r="0.9" fill="#f1efe8"/>
-          <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
+          <circle id="led-ventilator" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
         </g>
 
         <!-- Row 3: Pumps bar (CH / Floor / DHW / Circ) -->
         <g transform="translate(390, 229)">
-          <rect x="12" y="-8" width="174" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+          <rect x="6" y="-6.2" width="176" height="12.4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
           <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
           <g stroke="#2c2f33" fill="none" stroke-linecap="round">
             <path d="M-11.5 -3.2 H-6.5 M-11.5 3.2 H-6.5 M-10.8 -4.8 V4.8" stroke-width="1.2"/>
@@ -391,7 +391,7 @@ const PANDA_CARD_TEMPLATE = `
           </g>
 
           <g transform="translate(52, 0)">
-            <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+            <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
             <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
             <path d="M-9.5 -4.2 H7.2 M-7.2 4.2 H9.5" stroke="#2c2f33" stroke-width="1.25" stroke-linecap="round"/>
             <g fill="#f1efe8" stroke="#2c2f33" stroke-width="1">
@@ -401,18 +401,18 @@ const PANDA_CARD_TEMPLATE = `
               <rect x="2.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
               <rect x="5.0" y="-5.75" width="1.9" height="11.5" rx="0.9"/>
             </g>
-            <circle id="led-cerpadlo" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+            <circle id="led-cerpadlo" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
           </g>
           <g transform="translate(94, 0)">
-            <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+            <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
             <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
             <path d="M-9.5 -2.5 L9.5 -2.5" stroke="#2c2f33" stroke-width="1.8" stroke-linecap="round"/>
             <path d="M-7.2 7.2 C-8.2 4.8 -5.4 3.4 -6.4 -0.2 M-3.6 7.2 C-4.6 4.8 -1.8 3.4 -2.8 -0.2 M0.0 7.2 C-1.0 4.8 1.8 3.4 0.8 -0.2 M3.6 7.2 C2.6 4.8 5.4 3.4 4.4 -0.2 M7.2 7.2 C6.2 4.8 9.0 3.4 8.0 -0.2"
                   fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round"/>
-            <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+            <circle id="led-cerpadlo_podlahovky" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
           </g>
           <g transform="translate(136, 0)">
-            <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+            <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
             <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
             <g fill="none" stroke="#2c2f33" stroke-width="1.15" stroke-linecap="round" stroke-linejoin="round">
               <path d="M9.5 -2.6 H-2.8 C-5.4 -2.6 -7.0 -1.0 -7.0 1.4 V2.2 H-4.0 V1.2 C-4.0 0.6 -3.5 0.4 -2.6 0.4 H9.5"/>
@@ -420,10 +420,10 @@ const PANDA_CARD_TEMPLATE = `
               <line x1="-2.2" y1="-6.5" x2="5.2" y2="-6.5" stroke-width="1.6"/>
             </g>
             <path d="M-5.5 3.0 C-3.6 5.6 -3.8 8.3 -5.5 8.3 C-7.2 8.3 -7.4 5.6 -5.5 3.0 Z" fill="#2c2f33"/>
-            <circle id="led-cerpadlo_tuv" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+            <circle id="led-cerpadlo_tuv" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
           </g>
           <g transform="translate(178, 0)">
-            <path d="M4 -8 L16 -22 L24 -16 L12 -2 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15" stroke-linejoin="round"/>
+            <path d="M-4.4 -3.3 L9.1 -21.3 A5.5 5.5 0 0 1 17.9 -14.7 L4.4 3.3 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
             <circle cx="0" cy="0" r="13.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.3"/>
             <g transform="rotate(0)">
               <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
@@ -437,41 +437,41 @@ const PANDA_CARD_TEMPLATE = `
               <path d="M0 -6.2 A6.2 6.2 0 0 1 5.37 3.1" fill="none" stroke="#2c2f33" stroke-width="1.55" stroke-linecap="round"/>
               <polygon points="5.9,4.1 2.7,3.6 6.2,1.2" fill="#2c2f33"/>
             </g>
-            <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="17" cy="-16" r="4.6" fill="url(#led-off-blue)" stroke="#221716" stroke-width="0.9"/>
+            <circle id="led-cerpadlo_cirkulace" class="led-dome" cx="13.5" cy="-18" r="5.0" fill="url(#led-off-blue)" stroke="#221716" stroke-width="1"/>
           </g>
         </g>
 
         <!-- Row 4: Room Thermostat (pokojovy_termostat) -->
         <g transform="translate(390, 280)">
-          <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+          <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
           <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
           <path d="M-2.2 2.5 V-6.3 A2.2 2.2 0 0 1 2.2 -6.3 V2.5 A3.7 3.7 0 1 1 -2.2 2.5 Z" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.25"/>
           <path d="M2.2 -6.2 H4.2 M2.2 -3.7 H4.2 M2.2 -1.2 H4.2" stroke="#2c2f33" stroke-width="1.05" stroke-linecap="round"/>
           <rect x="-0.9" y="-2.5" width="1.8" height="7.0" fill="#2c2f33"/>
           <circle cx="0" cy="5.2" r="2.2" fill="#2c2f33"/>
-          <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+          <circle id="led-pokojovy_termostat" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
         </g>
 
         <!-- Row 5: Alarm (alarm / alarm_dioda) -->
         <g transform="translate(390, 328)">
-          <rect x="12" y="-8" width="58" height="16" rx="4" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
+          <path d="M6 -6.2 H62 A6.2 6.2 0 0 1 62 6.2 H6 Z" fill="#df4226" stroke="#2c2f33" stroke-width="1.15"/>
           <circle cx="0" cy="0" r="14.5" fill="#f1efe8" stroke="#2c2f33" stroke-width="1.4"/>
           <circle cx="0" cy="0" r="9.8" fill="none" stroke="#2c2f33" stroke-width="1.3"/>
           <path d="M-1.5 -6.2 L1.5 -6.2 L1.0 1.4 L-1.0 1.4 Z" fill="#2c2f33"/>
           <circle cx="0" cy="4.6" r="1.6" fill="#2c2f33"/>
-          <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.3" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
+          <circle id="led-alarm" class="led-dome" cx="62" cy="0" r="5.7" fill="url(#led-off-grad)" stroke="#221716" stroke-width="1"/>
         </g>
 
         <text x="415" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="22" font-weight="800" fill="#2a2d31" letter-spacing="0.8">PANDA</text>
         <text x="498" y="352" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Řídící jednotka</text>
         <text x="498" y="362" font-family="'Segoe UI', Arial, sans-serif" font-size="8.2" font-weight="600" fill="#46494e">Control Unit</text>
 
-        <g transform="translate(480, 126)">
-          <rect x="0" y="0" width="98" height="54" rx="5" fill="#1b1414" stroke="#5b5c5f" stroke-width="2.2"/>
-          <rect x="3" y="3" width="92" height="48" rx="3" fill="#241616"/>
-          <g id="seg-display" transform="translate(8, 8)"></g>
-          <rect x="3" y="3" width="92" height="48" rx="3" fill="url(#glass-sheen)" pointer-events="none"/>
-          <text x="103" y="21" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="800" fill="#2c2f33">°C</text>
+        <g transform="translate(480, 137)">
+          <rect x="0" y="0" width="98" height="46" rx="5" fill="#1b1414" stroke="#5b5c5f" stroke-width="2.2"/>
+          <rect x="3" y="3" width="92" height="40" rx="3" fill="#241616"/>
+          <g id="seg-display" transform="translate(9.5, 7.8)"></g>
+          <rect x="3" y="3" width="92" height="40" rx="3" fill="url(#glass-sheen)" pointer-events="none"/>
+          <text x="103" y="19" font-family="'Segoe UI', Arial, sans-serif" font-size="18" font-weight="800" fill="#2c2f33">°C</text>
         </g>
 
         <rect x="167" y="160" width="194" height="122" rx="7" fill="#3a332b" stroke="#222" stroke-width="2"/>
@@ -599,367 +599,367 @@ const PANDA_CARD_TEMPLATE = `
 `;
 
 class KovarsonPandaCard extends HTMLElement {
-  constructor() {
-    super();
-    this._config = {};
-    this._hass = null;
-    this._entities = null;
-    this._lastStateCount = -1;
-    this._lastSignature = "";
-    this._toastTimer = null;
+    constructor() {
+        super();
+        this._config = {};
+        this._hass = null;
+        this._entities = null;
+        this._lastStateCount = -1;
+        this._lastSignature = "";
+        this._toastTimer = null;
 
-    this.attachShadow({ mode: "open" });
-    this.shadowRoot.innerHTML = PANDA_CARD_TEMPLATE;
-    this._buildSevenSeg();
+        this.attachShadow({mode: "open"});
+        this.shadowRoot.innerHTML = PANDA_CARD_TEMPLATE;
+        this._buildSevenSeg();
 
-    this.shadowRoot.querySelectorAll(".hw-btn").forEach((btn) => {
-      btn.addEventListener("click", () => this._handleButton(btn.dataset.btn));
-    });
-  }
-
-  static getStubConfig() {
-    return {};
-  }
-
-  setConfig(config) {
-    this._config = config ? { ...config } : {};
-    this._entities = null;
-    this._lastStateCount = -1;
-    this._lastSignature = "";
-    if (this._hass) {
-      this._render();
-    }
-  }
-
-  getCardSize() {
-    return 5;
-  }
-
-  getGridOptions() {
-    return {
-      rows: 5,
-      columns: 12,
-      min_rows: 3,
-      min_columns: 6,
-    };
-  }
-
-  set hass(hass) {
-    this._hass = hass;
-    this._render();
-  }
-
-  _buildSevenSeg() {
-    const NS = "http://www.w3.org/2000/svg";
-    const root = this.shadowRoot.getElementById("seg-display");
-    if (!root) return;
-    root.innerHTML = "";
-    for (let i = 0; i < 3; i++) {
-      const g = document.createElementNS(NS, "g");
-      g.setAttribute("transform", `translate(${i * 29}, 0)`);
-      g.id = `digit-${i}`;
-      for (const [seg, pts] of Object.entries(PANDA_SEG_POLYS)) {
-        const p = document.createElementNS(NS, "polygon");
-        p.setAttribute("points", pts);
-        p.setAttribute("class", "seg-off");
-        p.dataset.seg = seg;
-        g.appendChild(p);
-      }
-      if (i < 2) {
-        const dp = document.createElementNS(NS, "circle");
-        dp.setAttribute("cx", "22.2");
-        dp.setAttribute("cy", "34.6");
-        dp.setAttribute("r", "2.1");
-        dp.setAttribute("class", "seg-off");
-        dp.id = `dp-${i}`;
-        g.appendChild(dp);
-      }
-      root.appendChild(g);
-    }
-  }
-
-  _showToast(msg) {
-    const el = this.shadowRoot.getElementById("toast");
-    if (!el) return;
-    el.textContent = msg;
-    el.className = "toast show";
-    clearTimeout(this._toastTimer);
-    this._toastTimer = setTimeout(() => {
-      el.className = "toast";
-    }, 3200);
-  }
-
-  _entitiesNeedResolve(states) {
-    if (!this._entities) return true;
-    const count = Object.keys(states).length;
-    if (count !== this._lastStateCount) return true;
-    if (this._entities.lcd && !states[this._entities.lcd]) return true;
-    return false;
-  }
-
-  _resolveEntities(hass) {
-    const states = hass.states || {};
-    const stateIds = Object.keys(states);
-    this._lastStateCount = stateIds.length;
-    const cfg = this._config || {};
-    const prefix = String(cfg.entity_prefix || "kovarson_panda").toLowerCase();
-
-    // 1. LCD preview entity
-    let lcd = cfg.lcd_entity || null;
-    if (!lcd) {
-      const lcdCandidates = stateIds.filter((id) => {
-        if (!id.startsWith("sensor.")) return false;
-        const attrs = states[id]?.attributes || {};
-        return attrs.line_1 !== undefined && attrs.line_4 !== undefined && attrs.screen !== undefined;
-      });
-      lcd =
-        lcdCandidates.find((id) => id.toLowerCase().includes(prefix)) ||
-        lcdCandidates[0] ||
-        null;
+        this.shadowRoot.querySelectorAll(".hw-btn").forEach((btn) => {
+            btn.addEventListener("click", () => this._handleButton(btn.dataset.btn));
+        });
     }
 
-    // 2. Gather sibling entities belonging to the same HA device (language-independent)
-    const reg = hass.entities || {};
-    const deviceId = lcd && reg[lcd] ? reg[lcd].device_id : null;
-    let deviceEntities = [];
-    if (deviceId) {
-      deviceEntities = stateIds.filter((id) => reg[id]?.device_id === deviceId);
-    }
-    if (!deviceEntities.length) {
-      deviceEntities = stateIds.filter((id) => id.toLowerCase().includes(prefix));
+    set hass(hass) {
+        this._hass = hass;
+        this._render();
     }
 
-    // 3. Status byte entity
-    let status = cfg.status_entity || null;
-    if (!status) {
-      status =
-        deviceEntities.find(
-          (id) =>
-            id.startsWith("sensor.") &&
-            (/^0x[0-9a-f]{2}$/i.test(String(states[id]?.state || "")) ||
-              /(status_bajt|status_byte)$/i.test(id))
-        ) || null;
+    static getStubConfig() {
+        return {};
     }
 
-    // 4. Alarm binary_sensor
-    let alarm = cfg.alarm_entity || null;
-    if (!alarm) {
-      alarm =
-        deviceEntities.find((id) => {
-          if (!id.startsWith("binary_sensor.")) return false;
-          const attrs = states[id]?.attributes || {};
-          return attrs.device_class === "problem" && attrs.icon === "mdi:alert";
-        }) ||
-        deviceEntities.find((id) => /^binary_sensor\..*_alarm$/.test(id)) ||
-        null;
-    }
-
-    // 5. Climate entity
-    let climate = cfg.climate_entity || null;
-    if (!climate) {
-      climate = deviceEntities.find((id) => id.startsWith("climate.")) || null;
-    }
-
-    // 6. Boiler temperature sensor
-    let temperature = cfg.temperature_entity || null;
-    if (!temperature) {
-      temperature =
-        deviceEntities.find(
-          (id) => id.startsWith("sensor.") && /(teplota_kotle|boiler_temp)/i.test(id)
-        ) || null;
-    }
-
-    // 7. Binary sensor fallbacks for individual LEDs
-    const ledFallbacks = {
-      podavac: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(podavac|feeder)$/i.test(id)) || null,
-      ventilator: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(ventilator|fan)$/i.test(id)) || null,
-      cerpadlo: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(cerpadlo|ch_pump|heating_pump)$/i.test(id)) || null,
-      cerpadlo_tuv: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:water-pump" || /(tuv|dhw)/i.test(id))) || null,
-      cerpadlo_podlahovky: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:heating-coil" || /(podlahov|floor)/i.test(id))) || null,
-      cerpadlo_cirkulace: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:pump" || /(cirkulac|circ)/i.test(id))) || null,
-      pokojovy_termostat: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:thermostat" || /(termostat|thermostat)/i.test(id))) || null,
-      alarm_dioda: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:alarm-light" || /(alarm_dioda|alarm_led)/i.test(id))) || null,
-    };
-
-    // 8. 6 physical buttons (matched by icon first for full 10-language support)
-    const buttons = {};
-    const cfgButtons = cfg.buttons || {};
-    const deviceButtons = deviceEntities.filter((id) => id.startsWith("button."));
-    for (const [key, icon] of Object.entries(PANDA_BUTTON_ICONS)) {
-      if (cfgButtons[key]) {
-        buttons[key] = cfgButtons[key];
-        continue;
-      }
-      buttons[key] =
-        deviceButtons.find((id) => states[id]?.attributes?.icon === icon) ||
-        deviceButtons.find((id) => PANDA_BUTTON_SUFFIXES[key].test(id.toLowerCase())) ||
-        null;
-    }
-
-    this._entities = { lcd, status, alarm, climate, temperature, ledFallbacks, buttons };
-  }
-
-  _handleButton(btnKey) {
-    if (!this._hass || this._config.disable_buttons) return;
-    if (this._entitiesNeedResolve(this._hass.states || {})) {
-      this._resolveEntities(this._hass);
-    }
-    const entityId = this._entities?.buttons?.[btnKey];
-    const st = entityId ? this._hass.states?.[entityId] : null;
-    if (!entityId || !st || st.state === "unavailable") {
-      this._showToast("Tlačítko není dostupné. Povolte v doplňku allow_raw_buttons: true.");
-      return;
-    }
-    this._hass.callService("button", "press", { entity_id: entityId });
-  }
-
-  _renderSevenSeg(tempVal, online) {
-    let chars = ["-", "-", "-"];
-    let dpIndex = -1;
-    if (online && tempVal !== undefined && tempVal !== null && tempVal !== "") {
-      const num = Number(tempVal);
-      if (Number.isFinite(num)) {
-        const clamped = Math.max(-9.9, Math.min(999, num));
-        if (clamped >= 100 || clamped <= -10) {
-          chars = String(Math.round(clamped)).padStart(3, " ").slice(-3).split("");
-        } else {
-          const parts = clamped.toFixed(1).split(".");
-          const intPart = parts[0].padStart(2, " ").slice(-2);
-          chars = [intPart[0], intPart[1], parts[1][0]];
-          dpIndex = 1;
+    setConfig(config) {
+        this._config = config ? {...config} : {};
+        this._entities = null;
+        this._lastStateCount = -1;
+        this._lastSignature = "";
+        if (this._hass) {
+            this._render();
         }
-      }
-    }
-    for (let i = 0; i < 3; i++) {
-      const active = PANDA_SEG_MAP[chars[i]] || "";
-      const g = this.shadowRoot.getElementById(`digit-${i}`);
-      if (!g) continue;
-      g.querySelectorAll("polygon").forEach((p) => {
-        p.setAttribute("class", active.includes(p.dataset.seg) ? "seg-on" : "seg-off");
-      });
-    }
-    for (let i = 0; i < 2; i++) {
-      const dp = this.shadowRoot.getElementById(`dp-${i}`);
-      if (dp) dp.setAttribute("class", i === dpIndex ? "seg-on" : "seg-off");
-    }
-  }
-
-  _render() {
-    if (!this._hass) return;
-    const states = this._hass.states || {};
-    if (this._entitiesNeedResolve(states)) {
-      this._resolveEntities(this._hass);
-    }
-    const e = this._entities;
-    const lcdState = e.lcd ? states[e.lcd] : null;
-    const online = Boolean(
-      lcdState && lcdState.state !== "unavailable" && lcdState.state !== "unknown"
-    );
-    const attrs = lcdState?.attributes || {};
-    const lines = online
-      ? [attrs.line_1 || "", attrs.line_2 || "", attrs.line_3 || "", attrs.line_4 || ""]
-      : ["", "", "", ""];
-    const editMode = Boolean(attrs.edit_mode);
-
-    const statusState = e.status ? states[e.status] : null;
-    const rawHex = statusState && statusState.state ? String(statusState.state) : "";
-    const statusByte = /^0x[0-9a-f]{2}$/i.test(rawHex) ? parseInt(rawHex, 16) : null;
-
-    const alarmState = e.alarm ? states[e.alarm] : null;
-    const hwAlarm =
-      statusByte !== null
-        ? Boolean(statusByte & PANDA_LED_BITS.alarm_dioda)
-        : e.ledFallbacks.alarm_dioda && states[e.ledFallbacks.alarm_dioda]?.state === "on";
-    const isAlarm = online && ((alarmState && alarmState.state === "on") || hwAlarm);
-
-    let tempVal = null;
-    const tempState = e.temperature ? states[e.temperature] : null;
-    if (tempState && tempState.state !== "unavailable" && tempState.state !== "unknown") {
-      tempVal = tempState.state;
-    } else if (e.climate && states[e.climate]?.attributes?.current_temperature !== undefined) {
-      tempVal = states[e.climate].attributes.current_temperature;
     }
 
-    const ledStates = {};
-    for (const key of PANDA_LED_IDS) {
-      if (!online) {
-        ledStates[key] = false;
-      } else if (key === "alarm") {
-        ledStates[key] = isAlarm;
-      } else if (statusByte !== null) {
-        ledStates[key] = Boolean(statusByte & PANDA_LED_BITS[key]);
-      } else {
-        const fbId = e.ledFallbacks[key];
-        ledStates[key] = Boolean(fbId && states[fbId]?.state === "on");
-      }
+    getCardSize() {
+        return 5;
     }
 
-    const btnFlags = Object.keys(PANDA_BUTTON_ICONS)
-      .map((k) => {
-        const id = e.buttons[k];
-        return !this._config.disable_buttons && id && states[id] && states[id].state !== "unavailable"
-          ? "1"
-          : "0";
-      })
-      .join("");
-
-    const sig = JSON.stringify([online, lines, editMode, isAlarm, tempVal, ledStates, btnFlags]);
-    if (sig === this._lastSignature) return;
-    this._lastSignature = sig;
-
-    const lcdEl = this.shadowRoot.getElementById("lcd-screen");
-    if (lcdEl) {
-      let cls = "lcd-wrap";
-      if (!online) cls += " offline";
-      else if (isAlarm) cls += " alarm";
-      else if (editMode) cls += " edit";
-      lcdEl.className = cls;
-    }
-    for (let i = 0; i < 4; i++) {
-      const lineEl = this.shadowRoot.getElementById(`lcd-${i}`);
-      if (lineEl) lineEl.textContent = lines[i];
+    getGridOptions() {
+        return {
+            rows: 5,
+            columns: 12,
+            min_rows: 3,
+            min_columns: 6,
+        };
     }
 
-    this._renderSevenSeg(tempVal, online);
-
-    for (const key of PANDA_LED_IDS) {
-      const el = this.shadowRoot.getElementById(`led-${key}`);
-      if (!el) continue;
-      const isOn = Boolean(ledStates[key]);
-      const isRed = PANDA_RED_LEDS.has(key);
-      el.setAttribute(
-        "fill",
-        isOn
-          ? isRed
-            ? "url(#led-on-red)"
-            : "url(#led-on-blue)"
-          : isRed
-            ? "url(#led-off-grad)"
-            : "url(#led-off-blue)"
-      );
-      el.setAttribute("class", isOn ? "led-dome on" : "led-dome");
+    _buildSevenSeg() {
+        const NS = "http://www.w3.org/2000/svg";
+        const root = this.shadowRoot.getElementById("seg-display");
+        if (!root) return;
+        root.innerHTML = "";
+        for (let i = 0; i < 3; i++) {
+            const g = document.createElementNS(NS, "g");
+            g.setAttribute("transform", `translate(${i * 29}, 0)`);
+            g.id = `digit-${i}`;
+            for (const [seg, pts] of Object.entries(PANDA_SEG_POLYS)) {
+                const p = document.createElementNS(NS, "polygon");
+                p.setAttribute("points", pts);
+                p.setAttribute("class", "seg-off");
+                p.dataset.seg = seg;
+                g.appendChild(p);
+            }
+            if (i < 2) {
+                const dp = document.createElementNS(NS, "circle");
+                dp.setAttribute("cx", "22.4");
+                dp.setAttribute("cy", "28.8");
+                dp.setAttribute("r", "1.9");
+                dp.setAttribute("class", "seg-off");
+                dp.id = `dp-${i}`;
+                g.appendChild(dp);
+            }
+            root.appendChild(g);
+        }
     }
 
-    this.shadowRoot.querySelectorAll(".hw-btn").forEach((btn) => {
-      const key = btn.dataset.btn;
-      const id = e.buttons[key];
-      const available =
-        !this._config.disable_buttons && id && states[id] && states[id].state !== "unavailable";
-      btn.classList.toggle("locked", !available);
-    });
-  }
+    _showToast(msg) {
+        const el = this.shadowRoot.getElementById("toast");
+        if (!el) return;
+        el.textContent = msg;
+        el.className = "toast show";
+        clearTimeout(this._toastTimer);
+        this._toastTimer = setTimeout(() => {
+            el.className = "toast";
+        }, 3200);
+    }
+
+    _entitiesNeedResolve(states) {
+        if (!this._entities) return true;
+        const count = Object.keys(states).length;
+        if (count !== this._lastStateCount) return true;
+        if (this._entities.lcd && !states[this._entities.lcd]) return true;
+        return false;
+    }
+
+    _resolveEntities(hass) {
+        const states = hass.states || {};
+        const stateIds = Object.keys(states);
+        this._lastStateCount = stateIds.length;
+        const cfg = this._config || {};
+        const prefix = String(cfg.entity_prefix || "kovarson_panda").toLowerCase();
+
+        // 1. LCD preview entity
+        let lcd = cfg.lcd_entity || null;
+        if (!lcd) {
+            const lcdCandidates = stateIds.filter((id) => {
+                if (!id.startsWith("sensor.")) return false;
+                const attrs = states[id]?.attributes || {};
+                return attrs.line_1 !== undefined && attrs.line_4 !== undefined && attrs.screen !== undefined;
+            });
+            lcd =
+                lcdCandidates.find((id) => id.toLowerCase().includes(prefix)) ||
+                lcdCandidates[0] ||
+                null;
+        }
+
+        // 2. Gather sibling entities belonging to the same HA device (language-independent)
+        const reg = hass.entities || {};
+        const deviceId = lcd && reg[lcd] ? reg[lcd].device_id : null;
+        let deviceEntities = [];
+        if (deviceId) {
+            deviceEntities = stateIds.filter((id) => reg[id]?.device_id === deviceId);
+        }
+        if (!deviceEntities.length) {
+            deviceEntities = stateIds.filter((id) => id.toLowerCase().includes(prefix));
+        }
+
+        // 3. Status byte entity
+        let status = cfg.status_entity || null;
+        if (!status) {
+            status =
+                deviceEntities.find(
+                    (id) =>
+                        id.startsWith("sensor.") &&
+                        (/^0x[0-9a-f]{2}$/i.test(String(states[id]?.state || "")) ||
+                            /(status_bajt|status_byte)$/i.test(id))
+                ) || null;
+        }
+
+        // 4. Alarm binary_sensor
+        let alarm = cfg.alarm_entity || null;
+        if (!alarm) {
+            alarm =
+                deviceEntities.find((id) => {
+                    if (!id.startsWith("binary_sensor.")) return false;
+                    const attrs = states[id]?.attributes || {};
+                    return attrs.device_class === "problem" && attrs.icon === "mdi:alert";
+                }) ||
+                deviceEntities.find((id) => /^binary_sensor\..*_alarm$/.test(id)) ||
+                null;
+        }
+
+        // 5. Climate entity
+        let climate = cfg.climate_entity || null;
+        if (!climate) {
+            climate = deviceEntities.find((id) => id.startsWith("climate.")) || null;
+        }
+
+        // 6. Boiler temperature sensor
+        let temperature = cfg.temperature_entity || null;
+        if (!temperature) {
+            temperature =
+                deviceEntities.find(
+                    (id) => id.startsWith("sensor.") && /(teplota_kotle|boiler_temp)/i.test(id)
+                ) || null;
+        }
+
+        // 7. Binary sensor fallbacks for individual LEDs
+        const ledFallbacks = {
+            podavac: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(podavac|feeder)$/i.test(id)) || null,
+            ventilator: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(ventilator|fan)$/i.test(id)) || null,
+            cerpadlo: deviceEntities.find((id) => id.startsWith("binary_sensor.") && /(cerpadlo|ch_pump|heating_pump)$/i.test(id)) || null,
+            cerpadlo_tuv: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:water-pump" || /(tuv|dhw)/i.test(id))) || null,
+            cerpadlo_podlahovky: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:heating-coil" || /(podlahov|floor)/i.test(id))) || null,
+            cerpadlo_cirkulace: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:pump" || /(cirkulac|circ)/i.test(id))) || null,
+            pokojovy_termostat: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:thermostat" || /(termostat|thermostat)/i.test(id))) || null,
+            alarm_dioda: deviceEntities.find((id) => id.startsWith("binary_sensor.") && (states[id]?.attributes?.icon === "mdi:alarm-light" || /(alarm_dioda|alarm_led)/i.test(id))) || null,
+        };
+
+        // 8. 6 physical buttons (matched by icon first for full 10-language support)
+        const buttons = {};
+        const cfgButtons = cfg.buttons || {};
+        const deviceButtons = deviceEntities.filter((id) => id.startsWith("button."));
+        for (const [key, icon] of Object.entries(PANDA_BUTTON_ICONS)) {
+            if (typeof cfgButtons[key] === "string" && cfgButtons[key].startsWith("button.")) {
+                buttons[key] = cfgButtons[key];
+                continue;
+            }
+            buttons[key] =
+                deviceButtons.find((id) => states[id]?.attributes?.icon === icon) ||
+                deviceButtons.find((id) => PANDA_BUTTON_SUFFIXES[key].test(id.toLowerCase())) ||
+                null;
+        }
+
+        this._entities = {lcd, status, alarm, climate, temperature, ledFallbacks, buttons};
+    }
+
+    _handleButton(btnKey) {
+        if (!this._hass || this._config.disable_buttons) return;
+        if (this._entitiesNeedResolve(this._hass.states || {})) {
+            this._resolveEntities(this._hass);
+        }
+        const entityId = this._entities?.buttons?.[btnKey];
+        const st = entityId ? this._hass.states?.[entityId] : null;
+        if (!entityId || !st || st.state === "unavailable") {
+            this._showToast("Tlačítko není dostupné. Povolte v doplňku allow_raw_buttons: true.");
+            return;
+        }
+        this._hass.callService("button", "press", {entity_id: entityId});
+    }
+
+    _renderSevenSeg(tempVal, online) {
+        let chars = ["-", "-", "-"];
+        let dpIndex = -1;
+        if (online && tempVal !== undefined && tempVal !== null && tempVal !== "") {
+            const num = Number(tempVal);
+            if (Number.isFinite(num)) {
+                const clamped = Math.max(-9.9, Math.min(999, num));
+                if (clamped >= 100 || clamped <= -10) {
+                    chars = String(Math.round(clamped)).padStart(3, " ").slice(-3).split("");
+                } else {
+                    const parts = clamped.toFixed(1).split(".");
+                    const intPart = parts[0].padStart(2, " ").slice(-2);
+                    chars = [intPart[0], intPart[1], parts[1][0]];
+                    dpIndex = 1;
+                }
+            }
+        }
+        for (let i = 0; i < 3; i++) {
+            const active = PANDA_SEG_MAP[chars[i]] || "";
+            const g = this.shadowRoot.getElementById(`digit-${i}`);
+            if (!g) continue;
+            g.querySelectorAll("polygon").forEach((p) => {
+                p.setAttribute("class", active.includes(p.dataset.seg) ? "seg-on" : "seg-off");
+            });
+        }
+        for (let i = 0; i < 2; i++) {
+            const dp = this.shadowRoot.getElementById(`dp-${i}`);
+            if (dp) dp.setAttribute("class", i === dpIndex ? "seg-on" : "seg-off");
+        }
+    }
+
+    _render() {
+        if (!this._hass) return;
+        const states = this._hass.states || {};
+        if (this._entitiesNeedResolve(states)) {
+            this._resolveEntities(this._hass);
+        }
+        const e = this._entities;
+        const lcdState = e.lcd ? states[e.lcd] : null;
+        const online = Boolean(
+            lcdState && lcdState.state !== "unavailable" && lcdState.state !== "unknown"
+        );
+        const attrs = lcdState?.attributes || {};
+        const lines = online
+            ? [attrs.line_1 || "", attrs.line_2 || "", attrs.line_3 || "", attrs.line_4 || ""]
+            : ["", "", "", ""];
+        const editMode = Boolean(attrs.edit_mode);
+
+        const statusState = e.status ? states[e.status] : null;
+        const rawHex = statusState && statusState.state ? String(statusState.state) : "";
+        const statusByte = /^0x[0-9a-f]{2}$/i.test(rawHex) ? parseInt(rawHex, 16) : null;
+
+        const alarmState = e.alarm ? states[e.alarm] : null;
+        const hwAlarm =
+            statusByte !== null
+                ? Boolean(statusByte & PANDA_LED_BITS.alarm_dioda)
+                : e.ledFallbacks.alarm_dioda && states[e.ledFallbacks.alarm_dioda]?.state === "on";
+        const isAlarm = online && ((alarmState && alarmState.state === "on") || hwAlarm);
+
+        let tempVal = null;
+        const tempState = e.temperature ? states[e.temperature] : null;
+        if (tempState && tempState.state !== "unavailable" && tempState.state !== "unknown") {
+            tempVal = tempState.state;
+        } else if (e.climate && states[e.climate]?.attributes?.current_temperature !== undefined) {
+            tempVal = states[e.climate].attributes.current_temperature;
+        }
+
+        const ledStates = {};
+        for (const key of PANDA_LED_IDS) {
+            if (!online) {
+                ledStates[key] = false;
+            } else if (key === "alarm") {
+                ledStates[key] = isAlarm;
+            } else if (statusByte !== null) {
+                ledStates[key] = Boolean(statusByte & PANDA_LED_BITS[key]);
+            } else {
+                const fbId = e.ledFallbacks[key];
+                ledStates[key] = Boolean(fbId && states[fbId]?.state === "on");
+            }
+        }
+
+        const btnFlags = Object.keys(PANDA_BUTTON_ICONS)
+            .map((k) => {
+                const id = e.buttons[k];
+                return !this._config.disable_buttons && id && states[id] && states[id].state !== "unavailable"
+                    ? "1"
+                    : "0";
+            })
+            .join("");
+
+        const sig = JSON.stringify([online, lines, editMode, isAlarm, tempVal, ledStates, btnFlags]);
+        if (sig === this._lastSignature) return;
+        this._lastSignature = sig;
+
+        const lcdEl = this.shadowRoot.getElementById("lcd-screen");
+        if (lcdEl) {
+            let cls = "lcd-wrap";
+            if (!online) cls += " offline";
+            else if (isAlarm) cls += " alarm";
+            else if (editMode) cls += " edit";
+            lcdEl.className = cls;
+        }
+        for (let i = 0; i < 4; i++) {
+            const lineEl = this.shadowRoot.getElementById(`lcd-${i}`);
+            if (lineEl) lineEl.textContent = lines[i];
+        }
+
+        this._renderSevenSeg(tempVal, online);
+
+        for (const key of PANDA_LED_IDS) {
+            const el = this.shadowRoot.getElementById(`led-${key}`);
+            if (!el) continue;
+            const isOn = Boolean(ledStates[key]);
+            const isRed = PANDA_RED_LEDS.has(key);
+            el.setAttribute(
+                "fill",
+                isOn
+                    ? isRed
+                        ? "url(#led-on-red)"
+                        : "url(#led-on-blue)"
+                    : isRed
+                        ? "url(#led-off-grad)"
+                        : "url(#led-off-blue)"
+            );
+            el.setAttribute("class", isOn ? "led-dome on" : "led-dome");
+        }
+
+        this.shadowRoot.querySelectorAll(".hw-btn").forEach((btn) => {
+            const key = btn.dataset.btn;
+            const id = e.buttons[key];
+            const available =
+                !this._config.disable_buttons && id && states[id] && states[id].state !== "unavailable";
+            btn.classList.toggle("locked", !available);
+        });
+    }
 }
 
 if (!customElements.get("kovarson-panda-card")) {
-  customElements.define("kovarson-panda-card", KovarsonPandaCard);
+    customElements.define("kovarson-panda-card", KovarsonPandaCard);
 }
 
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "kovarson-panda-card")) {
-  window.customCards.push({
-    type: "kovarson-panda-card",
-    name: "Kovarson Panda",
-    description: "Fotorealistický virtuální čelní panel kotle Kovarson Panda.",
-    preview: true,
-  });
+    window.customCards.push({
+        type: "kovarson-panda-card",
+        name: "Kovarson Panda",
+        description: "Fotorealistický virtuální čelní panel kotle Kovarson Panda.",
+        preview: true,
+    });
 }

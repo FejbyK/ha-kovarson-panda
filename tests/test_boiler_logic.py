@@ -1,7 +1,7 @@
-from datetime import datetime
 import os
 import sys
 import unittest
+from datetime import datetime
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "kovarson_panda")))
 
@@ -458,12 +458,12 @@ class TestBoilerLogic(unittest.TestCase):
 
     def test_manual_control_page_and_fan_speed(self):
         for snap in (
-            ("Rucni", "ovladani", "50%", ""),
-            ("Rucni", "ovladani", "", ""),
-            ("Ruční", "podávání", "25%", ""),
-            ("Reczne", "sterowanie", "40%", ""),
-            ("Manual", "control", "60%", ""),
-            ("Handbetrieb", "", "30%", ""),
+                ("Rucni", "ovladani", "50%", ""),
+                ("Rucni", "ovladani", "", ""),
+                ("Ruční", "podávání", "25%", ""),
+                ("Reczne", "sterowanie", "40%", ""),
+                ("Manual", "control", "60%", ""),
+                ("Handbetrieb", "", "30%", ""),
         ):
             with self.subTest(snap=snap):
                 self.assertTrue(is_manual_control_page(snap))

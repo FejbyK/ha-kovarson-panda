@@ -22,11 +22,11 @@ class TestProtocol(unittest.TestCase):
         expected_idle = bytes.fromhex("55 02 00 30 54 3c 00")
         expected_buttons = {
             "sipka_nahoru": bytes.fromhex("55 02 04 30 54 70 00"),
-            "sipka_dolu":   bytes.fromhex("55 02 06 30 54 56 00"),
-            "zpet":         bytes.fromhex("55 02 02 30 54 1a 00"),
-            "enter":        bytes.fromhex("55 02 05 30 54 63 00"),
+            "sipka_dolu": bytes.fromhex("55 02 06 30 54 56 00"),
+            "zpet": bytes.fromhex("55 02 02 30 54 1a 00"),
+            "enter": bytes.fromhex("55 02 05 30 54 63 00"),
             "zmena_rezimu": bytes.fromhex("55 02 01 30 54 2f 00"),
-            "zap_vyp":      bytes.fromhex("55 02 03 30 54 09 00"),
+            "zap_vyp": bytes.fromhex("55 02 03 30 54 09 00"),
         }
         idle, buttons = build_button_packets(2)
         self.assertEqual(idle, expected_idle)

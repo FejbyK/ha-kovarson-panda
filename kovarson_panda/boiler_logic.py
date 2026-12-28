@@ -1,5 +1,5 @@
-from dataclasses import dataclass
 import re
+from dataclasses import dataclass
 
 from alarms import normalize_lcd_text
 
@@ -52,44 +52,66 @@ class ParameterSpec:
     icon: str
     device_class: str | None
     allow_off: bool = False
-    menu: str = "main"      # "main" or "service"
-    is_bool: bool = False   # True for ANO/NE boolean toggles
+    menu: str = "main"  # "main" or "service"
+    is_bool: bool = False  # True for ANO/NE boolean toggles
 
 
 WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
-    "pozadovana_teplota_kotle_ut":  ParameterSpec("pozadovana_teplota_kotle_ut", 35, 90, 1, "°C", "mdi:thermometer", "temperature"),
-    "nocni_korekce":                ParameterSpec("nocni_korekce", -10, 10, 1, "°C", "mdi:weather-night", None),
-    "ekonomicka_korekce":           ParameterSpec("ekonomicka_korekce", -10, 0, 1, "°C", "mdi:leaf", None),
-    "teplota_zapnuti_cerpadla_ut":  ParameterSpec("teplota_zapnuti_cerpadla_ut", 25, 70, 1, "°C", "mdi:pump", "temperature", allow_off=True),
-    "teplota_vypnuti_cerpadla_tuv": ParameterSpec("teplota_vypnuti_cerpadla_tuv", 30, 80, 1, "°C", "mdi:water-boiler", "temperature", allow_off=True),
-    "doba_podavani":                ParameterSpec("doba_podavani", 1, 205, 1, "s", "mdi:timer-outline", "duration", allow_off=True),
-    "doba_mezi_podavanim":          ParameterSpec("doba_mezi_podavanim", 1, 150, 1, "s", "mdi:timer-pause-outline", "duration"),
-    "nasobek_podavani":             ParameterSpec("nasobek_podavani", 1, 20, 1, None, "mdi:multiplication", None, allow_off=True),
-    "doba_profouknuti_ventilatoru": ParameterSpec("doba_profouknuti_ventilatoru", 5, 59, 1, "s", "mdi:fan-clock", "duration", allow_off=True),
-    "doba_prestavky_ventilatoru":   ParameterSpec("doba_prestavky_ventilatoru", 1, 99, 1, "min", "mdi:fan-off", "duration"),
-    "otacky_ventilatoru":           ParameterSpec("otacky_ventilatoru", 10, 100, 1, "%", "mdi:fan", None),
-    "otacky_ventilatoru_dozor":     ParameterSpec("otacky_ventilatoru_dozor", 10, 100, 1, "%", "mdi:fan-minus", None),
-    "teplota_vypnuti_regulatoru":   ParameterSpec("teplota_vypnuti_regulatoru", 25, 35, 1, "°C", "mdi:power-standby", "temperature"),
+    "pozadovana_teplota_kotle_ut": ParameterSpec("pozadovana_teplota_kotle_ut", 35, 90, 1, "°C", "mdi:thermometer",
+                                                 "temperature"),
+    "nocni_korekce": ParameterSpec("nocni_korekce", -10, 10, 1, "°C", "mdi:weather-night", None),
+    "ekonomicka_korekce": ParameterSpec("ekonomicka_korekce", -10, 0, 1, "°C", "mdi:leaf", None),
+    "teplota_zapnuti_cerpadla_ut": ParameterSpec("teplota_zapnuti_cerpadla_ut", 25, 70, 1, "°C", "mdi:pump",
+                                                 "temperature", allow_off=True),
+    "teplota_vypnuti_cerpadla_tuv": ParameterSpec("teplota_vypnuti_cerpadla_tuv", 30, 80, 1, "°C", "mdi:water-boiler",
+                                                  "temperature", allow_off=True),
+    "doba_podavani": ParameterSpec("doba_podavani", 1, 205, 1, "s", "mdi:timer-outline", "duration", allow_off=True),
+    "doba_mezi_podavanim": ParameterSpec("doba_mezi_podavanim", 1, 150, 1, "s", "mdi:timer-pause-outline", "duration"),
+    "nasobek_podavani": ParameterSpec("nasobek_podavani", 1, 20, 1, None, "mdi:multiplication", None, allow_off=True),
+    "doba_profouknuti_ventilatoru": ParameterSpec("doba_profouknuti_ventilatoru", 5, 59, 1, "s", "mdi:fan-clock",
+                                                  "duration", allow_off=True),
+    "doba_prestavky_ventilatoru": ParameterSpec("doba_prestavky_ventilatoru", 1, 99, 1, "min", "mdi:fan-off",
+                                                "duration"),
+    "otacky_ventilatoru": ParameterSpec("otacky_ventilatoru", 10, 100, 1, "%", "mdi:fan", None),
+    "otacky_ventilatoru_dozor": ParameterSpec("otacky_ventilatoru_dozor", 10, 100, 1, "%", "mdi:fan-minus", None),
+    "teplota_vypnuti_regulatoru": ParameterSpec("teplota_vypnuti_regulatoru", 25, 35, 1, "°C", "mdi:power-standby",
+                                                "temperature"),
 }
 
 # Verified from real v2.22c Service Menu traversal: safety limits (teplota_podavace_alarm,
 # maximalni_teplota) and language (servis_jazyk) are intentionally excluded (read-only).
 SERVICE_WRITABLE_PARAMETERS: dict[str, ParameterSpec] = {
-    "teplota_zapnuti_cerpadla_tuv":        ParameterSpec("teplota_zapnuti_cerpadla_tuv", 20, 80, 1, "°C", "mdi:water-boiler", "temperature", allow_off=True, menu="service"),
-    "teplota_zapnuti_cerpadla_podlahovky": ParameterSpec("teplota_zapnuti_cerpadla_podlahovky", 20, 80, 1, "°C", "mdi:heating-coil", "temperature", allow_off=True, menu="service"),
-    "teplota_zapnuti_cerpadla_cirkulace":  ParameterSpec("teplota_zapnuti_cerpadla_cirkulace", 20, 80, 1, "°C", "mdi:pump", "temperature", allow_off=True, menu="service"),
-    "teplota_vypnuti_cerpadla_podlahovky": ParameterSpec("teplota_vypnuti_cerpadla_podlahovky", 20, 80, 1, "°C", "mdi:heating-coil", "temperature", allow_off=True, menu="service"),
-    "teplota_vypnuti_cerpadla_cirkulace":  ParameterSpec("teplota_vypnuti_cerpadla_cirkulace", 20, 80, 1, "°C", "mdi:pump", "temperature", allow_off=True, menu="service"),
-    "doba_uhasinani":                      ParameterSpec("doba_uhasinani", 1, 24, 1, "h", "mdi:fire-off", "duration", allow_off=True, menu="service"),
-    "doba_topeni":                         ParameterSpec("doba_topeni", 1, 24, 1, "h", "mdi:fire", "duration", allow_off=True, menu="service"),
-    "doba_presypavani_paliva":             ParameterSpec("doba_presypavani_paliva", 1, 60, 1, "min", "mdi:transfer-right", "duration", allow_off=True, menu="service"),
-    "priorita_tuv_nastaveni":              ParameterSpec("priorita_tuv_nastaveni", 0, 1, 1, None, "mdi:water-boiler-auto", None, allow_off=False, menu="service", is_bool=True),
-    "cas_vypnuti_cerpadla":                ParameterSpec("cas_vypnuti_cerpadla", 1, 60, 1, "min", "mdi:pump-off", "duration", allow_off=True, menu="service"),
-    "cas_nedostatku_paliva":               ParameterSpec("cas_nedostatku_paliva", 1, 240, 1, "min", "mdi:fuel", "duration", allow_off=True, menu="service"),
-    "maximalni_vykon_ventilatoru":         ParameterSpec("maximalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-up", None, allow_off=False, menu="service"),
-    "minimalni_vykon_ventilatoru":         ParameterSpec("minimalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-down", None, allow_off=False, menu="service"),
-    "hystereze":                           ParameterSpec("hystereze", 1, 15, 1, "°C", "mdi:thermometer-lines", None, allow_off=False, menu="service"),
-    "minimalni_teplota":                   ParameterSpec("minimalni_teplota", 20, 65, 1, "°C", "mdi:thermometer-low", "temperature", allow_off=False, menu="service"),
+    "teplota_zapnuti_cerpadla_tuv": ParameterSpec("teplota_zapnuti_cerpadla_tuv", 20, 80, 1, "°C", "mdi:water-boiler",
+                                                  "temperature", allow_off=True, menu="service"),
+    "teplota_zapnuti_cerpadla_podlahovky": ParameterSpec("teplota_zapnuti_cerpadla_podlahovky", 20, 80, 1, "°C",
+                                                         "mdi:heating-coil", "temperature", allow_off=True,
+                                                         menu="service"),
+    "teplota_zapnuti_cerpadla_cirkulace": ParameterSpec("teplota_zapnuti_cerpadla_cirkulace", 20, 80, 1, "°C",
+                                                        "mdi:pump", "temperature", allow_off=True, menu="service"),
+    "teplota_vypnuti_cerpadla_podlahovky": ParameterSpec("teplota_vypnuti_cerpadla_podlahovky", 20, 80, 1, "°C",
+                                                         "mdi:heating-coil", "temperature", allow_off=True,
+                                                         menu="service"),
+    "teplota_vypnuti_cerpadla_cirkulace": ParameterSpec("teplota_vypnuti_cerpadla_cirkulace", 20, 80, 1, "°C",
+                                                        "mdi:pump", "temperature", allow_off=True, menu="service"),
+    "doba_uhasinani": ParameterSpec("doba_uhasinani", 1, 24, 1, "h", "mdi:fire-off", "duration", allow_off=True,
+                                    menu="service"),
+    "doba_topeni": ParameterSpec("doba_topeni", 1, 24, 1, "h", "mdi:fire", "duration", allow_off=True, menu="service"),
+    "doba_presypavani_paliva": ParameterSpec("doba_presypavani_paliva", 1, 60, 1, "min", "mdi:transfer-right",
+                                             "duration", allow_off=True, menu="service"),
+    "priorita_tuv_nastaveni": ParameterSpec("priorita_tuv_nastaveni", 0, 1, 1, None, "mdi:water-boiler-auto", None,
+                                            allow_off=False, menu="service", is_bool=True),
+    "cas_vypnuti_cerpadla": ParameterSpec("cas_vypnuti_cerpadla", 1, 60, 1, "min", "mdi:pump-off", "duration",
+                                          allow_off=True, menu="service"),
+    "cas_nedostatku_paliva": ParameterSpec("cas_nedostatku_paliva", 1, 240, 1, "min", "mdi:fuel", "duration",
+                                           allow_off=True, menu="service"),
+    "maximalni_vykon_ventilatoru": ParameterSpec("maximalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-up",
+                                                 None, allow_off=False, menu="service"),
+    "minimalni_vykon_ventilatoru": ParameterSpec("minimalni_vykon_ventilatoru", 1, 100, 1, None, "mdi:fan-chevron-down",
+                                                 None, allow_off=False, menu="service"),
+    "hystereze": ParameterSpec("hystereze", 1, 15, 1, "°C", "mdi:thermometer-lines", None, allow_off=False,
+                               menu="service"),
+    "minimalni_teplota": ParameterSpec("minimalni_teplota", 20, 65, 1, "°C", "mdi:thermometer-low", "temperature",
+                                       allow_off=False, menu="service"),
 }
 
 # Verified from real v2.22c menu traversal order: these 8 parameters are closer via UP from main screen.
@@ -190,9 +212,9 @@ def is_boiler_off_state(text: str) -> bool:
     if not norm:
         return False
     return (
-        "vypnut" in norm
-        or "wylacz" in norm
-        or norm in ("off", "wyl", "aus", "stopped", "gestoppt")
+            "vypnut" in norm
+            or "wylacz" in norm
+            or norm in ("off", "wyl", "aus", "stopped", "gestoppt")
     )
 
 
@@ -213,153 +235,153 @@ def is_boiler_heating_state(text: str) -> bool:
 
 def _is_time_setup(title: str) -> bool:
     return (
-        ("nastaveni" in title and "casu" in title)
-        or ("ustaw" in title and "czas" in title)
-        or ("time" in title and "set" in title)
-        or ("zeit" in title and "einst" in title)
+            ("nastaveni" in title and "casu" in title)
+            or ("ustaw" in title and "czas" in title)
+            or ("time" in title and "set" in title)
+            or ("zeit" in title and "einst" in title)
     )
 
 
 def _is_service_menu(title: str) -> bool:
     return (
-        ("servisni" in title and "nastaveni" in title)
-        or ("serwis" in title and "ustaw" in title)
-        or ("service" in title and "set" in title)
-        or ("service" in title and "einst" in title)
+            ("servisni" in title and "nastaveni" in title)
+            or ("serwis" in title and "ustaw" in title)
+            or ("service" in title and "set" in title)
+            or ("service" in title and "einst" in title)
     )
 
 
 def _is_manual_control(title: str) -> bool:
     return (
-        ("rucni" in title and ("ovladan" in title or "podav" in title))
-        or ("reczn" in title and ("sterow" in title or "podaw" in title))
-        or ("manual" in title and ("control" in title or "feed" in title))
-        or ("handbetrieb" in title or ("manuell" in title and ("steuer" in title or "betrieb" in title)))
+            ("rucni" in title and ("ovladan" in title or "podav" in title))
+            or ("reczn" in title and ("sterow" in title or "podaw" in title))
+            or ("manual" in title and ("control" in title or "feed" in title))
+            or ("handbetrieb" in title or ("manuell" in title and ("steuer" in title or "betrieb" in title)))
     )
 
 
 def _is_controller_shutoff(title: str) -> bool:
     return (
-        ("teplot" in title and "vypnut" in title and "regulat" in title)
-        or ("temp" in title and "wylacz" in title and "sterow" in title)
-        or (("shutoff" in title or "turn off" in title) and ("control" in title or "regulat" in title))
-        or ("abschalt" in title and "regler" in title)
+            ("teplot" in title and "vypnut" in title and "regulat" in title)
+            or ("temp" in title and "wylacz" in title and "sterow" in title)
+            or (("shutoff" in title or "turn off" in title) and ("control" in title or "regulat" in title))
+            or ("abschalt" in title and "regler" in title)
     )
 
 
 def _is_fan_standby_speed(title: str) -> bool:
     return (
-        ("otack" in title and "ventilat" in title and "dozor" in title)
-        or ("obrot" in title and "wentyl" in title and "podtrzym" in title)
-        or ("fan" in title and ("standby" in title or "hold" in title or "maint" in title))
-        or ("geblas" in title and ("standby" in title or "erhalt" in title))
+            ("otack" in title and "ventilat" in title and "dozor" in title)
+            or ("obrot" in title and "wentyl" in title and "podtrzym" in title)
+            or ("fan" in title and ("standby" in title or "hold" in title or "maint" in title))
+            or ("geblas" in title and ("standby" in title or "erhalt" in title))
     )
 
 
 def _is_fan_speed(title: str) -> bool:
     return (
-        ("otack" in title and "ventilat" in title and "dozor" not in title)
-        or ("obrot" in title and "wentyl" in title and "podtrzym" not in title)
-        or ("fan" in title and "speed" in title and "standby" not in title and "hold" not in title)
-        or ("geblas" in title and "drehzahl" in title and "standby" not in title)
+            ("otack" in title and "ventilat" in title and "dozor" not in title)
+            or ("obrot" in title and "wentyl" in title and "podtrzym" not in title)
+            or ("fan" in title and "speed" in title and "standby" not in title and "hold" not in title)
+            or ("geblas" in title and "drehzahl" in title and "standby" not in title)
     )
 
 
 def _is_fan_pause(title: str) -> bool:
     return (
-        ("dob" in title and "prestavk" in title and "ventilat" in title)
-        or ("czas" in title and "przerw" in title and "wentyl" in title)
-        or ("fan" in title and "pause" in title)
-        or ("geblas" in title and "pause" in title)
+            ("dob" in title and "prestavk" in title and "ventilat" in title)
+            or ("czas" in title and "przerw" in title and "wentyl" in title)
+            or ("fan" in title and "pause" in title)
+            or ("geblas" in title and "pause" in title)
     )
 
 
 def _is_fan_purge(title: str) -> bool:
     return (
-        ("dob" in title and "profouk" in title and "ventilat" in title)
-        or ("czas" in title and "przedmuch" in title and "wentyl" in title)
-        or ("fan" in title and ("purge" in title or "blow" in title))
-        or ("geblas" in title and "ausblas" in title)
+            ("dob" in title and "profouk" in title and "ventilat" in title)
+            or ("czas" in title and "przedmuch" in title and "wentyl" in title)
+            or ("fan" in title and ("purge" in title or "blow" in title))
+            or ("geblas" in title and "ausblas" in title)
     )
 
 
 def _is_feed_multiplier(title: str) -> bool:
     return (
-        ("nasobek" in title and "podavan" in title)
-        or ("krotnos" in title and "podawan" in title)
-        or ("feed" in title and "multipl" in title)
-        or ("forder" in title and "multiplik" in title)
+            ("nasobek" in title and "podavan" in title)
+            or ("krotnos" in title and "podawan" in title)
+            or ("feed" in title and "multipl" in title)
+            or ("forder" in title and "multiplik" in title)
     )
 
 
 def _is_feed_pause(title: str) -> bool:
     return (
-        ("dob" in title and "mezi" in title and "podavan" in title)
-        or ("przerw" in title and "podawan" in title)
-        or ("feed" in title and "pause" in title)
-        or ("forder" in title and "pause" in title)
+            ("dob" in title and "mezi" in title and "podavan" in title)
+            or ("przerw" in title and "podawan" in title)
+            or ("feed" in title and "pause" in title)
+            or ("forder" in title and "pause" in title)
     )
 
 
 def _is_feed_duration(title: str) -> bool:
     return (
-        ("dob" in title and "podavan" in title and "mezi" not in title)
-        or ("czas" in title and "podawan" in title and "przerw" not in title and "krotnos" not in title)
-        or ("feed" in title and ("time" in title or "durat" in title) and "pause" not in title)
-        or ("forder" in title and "zeit" in title and "pause" not in title)
+            ("dob" in title and "podavan" in title and "mezi" not in title)
+            or ("czas" in title and "podawan" in title and "przerw" not in title and "krotnos" not in title)
+            or ("feed" in title and ("time" in title or "durat" in title) and "pause" not in title)
+            or ("forder" in title and "zeit" in title and "pause" not in title)
     )
 
 
 def _is_dhw_pump_stop(title: str) -> bool:
     return (
-        ("t.u.v." in title and "vyp" in title)
-        or (("c.w.u." in title or "cwu" in title) and ("wyl" in title or "temp" in title) and "zalacz" not in title)
-        or ("dhw" in title and ("stop" in title or "off" in title or "shut" in title))
-        or (("warmwasser" in title or "ww" in title) and "abschalt" in title)
+            ("t.u.v." in title and "vyp" in title)
+            or (("c.w.u." in title or "cwu" in title) and ("wyl" in title or "temp" in title) and "zalacz" not in title)
+            or ("dhw" in title and ("stop" in title or "off" in title or "shut" in title))
+            or (("warmwasser" in title or "ww" in title) and "abschalt" in title)
     )
 
 
 def _is_ch_pump_start(title: str) -> bool:
     if any(
-        x in title
-        for x in (
-            "t.u.v", "tuv", "c.w.u", "cwu", "podl", "cirk", "cyrk",
-            "floor", "circ", "zirk", "boden", "dhw", "warmwasser",
-        )
+            x in title
+            for x in (
+                    "t.u.v", "tuv", "c.w.u", "cwu", "podl", "cirk", "cyrk",
+                    "floor", "circ", "zirk", "boden", "dhw", "warmwasser",
+            )
     ):
         return False
     return (
-        ("teplot" in title and "zapnut" in title and "cerpadl" in title)
-        or ("temp" in title and "zalacz" in title and "pomp" in title)
-        or (("ch" in title or "heat" in title) and "pump" in title and "start" in title)
-        or ("heiz" in title and "pump" in title and "einschalt" in title)
+            ("teplot" in title and "zapnut" in title and "cerpadl" in title)
+            or ("temp" in title and "zalacz" in title and "pomp" in title)
+            or (("ch" in title or "heat" in title) and "pump" in title and "start" in title)
+            or ("heiz" in title and "pump" in title and "einschalt" in title)
     )
 
 
 def _is_eco_correction(title: str) -> bool:
     return (
-        ("ekonomick" in title and "korekc" in title)
-        or ("korekt" in title and "eko" in title)
-        or ("eco" in title and ("offset" in title or "corr" in title))
-        or ("oko" in title and "korr" in title)
+            ("ekonomick" in title and "korekc" in title)
+            or ("korekt" in title and "eko" in title)
+            or ("eco" in title and ("offset" in title or "corr" in title))
+            or ("oko" in title and "korr" in title)
     )
 
 
 def _is_night_correction(title: str) -> bool:
     return (
-        ("nocn" in title and "korekc" in title)
-        or ("korekt" in title and "noc" in title)
-        or ("night" in title and ("offset" in title or "corr" in title))
-        or ("nacht" in title and "korr" in title)
+            ("nocn" in title and "korekc" in title)
+            or ("korekt" in title and "noc" in title)
+            or ("night" in title and ("offset" in title or "corr" in title))
+            or ("nacht" in title and "korr" in title)
     )
 
 
 def _is_target_boiler_temp(title: str) -> bool:
     return (
-        ("pozadovan" in title and "teplot" in title and "kotl" in title)
-        or ("zadan" in title and "temp" in title and "kotl" in title)
-        or ("target" in title and ("boiler" in title or "ch" in title) and "temp" in title)
-        or ("soll" in title and "kessel" in title and "temp" in title)
+            ("pozadovan" in title and "teplot" in title and "kotl" in title)
+            or ("zadan" in title and "temp" in title and "kotl" in title)
+            or ("target" in title and ("boiler" in title or "ch" in title) and "temp" in title)
+            or ("soll" in title and "kessel" in title and "temp" in title)
     )
 
 
@@ -404,30 +426,30 @@ def _is_circ_pump_stop(title: str) -> bool:
 
 def _is_extinguish_time(title: str) -> bool:
     return (
-        ("dob" in title and "uhasin" in title)
-        or ("cas" in title and "vyhas" in title)
-        or ("wygasz" in title)
-        or ("extinguish" in title or "burnout" in title)
-        or ("ausbrand" in title or "erlösch" in title or "erlosch" in title)
+            ("dob" in title and "uhasin" in title)
+            or ("cas" in title and "vyhas" in title)
+            or ("wygasz" in title)
+            or ("extinguish" in title or "burnout" in title)
+            or ("ausbrand" in title or "erlösch" in title or "erlosch" in title)
     )
 
 
 def _is_heating_time(title: str) -> bool:
     return (
-        ("dob" in title and "topen" in title)
-        or ("dob" in title and "kuren" in title)
-        or ("czas" in title and ("rozpal" in title or "paleni" in title or "grzani" in title))
-        or ("heat" in title and "time" in title)
-        or ("heiz" in title and "zeit" in title)
+            ("dob" in title and "topen" in title)
+            or ("dob" in title and "kuren" in title)
+            or ("czas" in title and ("rozpal" in title or "paleni" in title or "grzani" in title))
+            or ("heat" in title and "time" in title)
+            or ("heiz" in title and "zeit" in title)
     )
 
 
 def _is_fuel_transfer_time(title: str) -> bool:
     return (
-        ("presyp" in title)
-        or ("przesyp" in title)
-        or ("transfer" in title and "fuel" in title)
-        or ("umschutt" in title)
+            ("presyp" in title)
+            or ("przesyp" in title)
+            or ("transfer" in title and "fuel" in title)
+            or ("umschutt" in title)
     )
 
 
@@ -805,7 +827,7 @@ def is_pin_prompt_page(snapshot: tuple[str, str, str, str]) -> bool:
     if _PIN_KEYWORD_RE.search(title_norm):
         return True
     if _PIN_MASK_RE.fullmatch(snapshot[3].strip()) and not parse_menu_values(
-        snapshot, {"off_label": "VYP", "day_names": {}}
+            snapshot, {"off_label": "VYP", "day_names": {}}
     ):
         return True
     return False
@@ -894,9 +916,9 @@ def detect_dhw_priority(snapshot: tuple[str, str, str, str], is_main_screen: boo
 
 
 def format_lcd_preview(
-    snapshot: tuple[str, str, str, str],
-    is_main_screen: bool,
-    edit_mode: bool = False,
+        snapshot: tuple[str, str, str, str],
+        is_main_screen: bool,
+        edit_mode: bool = False,
 ) -> tuple[str, dict]:
     """Vytvoří stav (max 255 znaků) a JSON atributy pro entitu živého náhledu LCD displeje."""
     non_empty = [line for line in snapshot if line]
@@ -935,14 +957,14 @@ def _clamp(value: int, low: int, high: int) -> int:
 
 
 def resolve_climate_target_write(
-    requested_temp: int,
-    *,
-    mode_code: str | None,
-    effective_tzad: int | None,
-    base_temp: int | None,
-    night_corr: int | None,
-    eco_corr: int | None,
-    dhw_priority: bool = False,
+        requested_temp: int,
+        *,
+        mode_code: str | None,
+        effective_tzad: int | None,
+        base_temp: int | None,
+        night_corr: int | None,
+        eco_corr: int | None,
+        dhw_priority: bool = False,
 ) -> tuple[str, int, str]:
     """Rozhodne, zda cílovou teplotu z entity climate zapsat přes korekci (D/N, EKO), nebo kompenzovanou základní teplotu."""
     mode = (mode_code or "").strip().upper()
@@ -967,11 +989,11 @@ def resolve_climate_target_write(
         active_offset = None
 
     if (
-        mode == "D/N"
-        and has_base
-        and active_offset is not None
-        and active_offset != 0
-        and ((has_night and active_offset == night_corr) or (not has_night and -10 <= active_offset <= 10))
+            mode == "D/N"
+            and has_base
+            and active_offset is not None
+            and active_offset != 0
+            and ((has_night and active_offset == night_corr) or (not has_night and -10 <= active_offset <= 10))
     ):
         needed_corr = requested_temp - base_temp
         if -10 <= needed_corr <= 10:

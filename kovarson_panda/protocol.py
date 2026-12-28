@@ -5,11 +5,11 @@ from urllib.parse import urlparse
 
 BUTTON_SPECS: dict[str, tuple[str, int]] = {
     "sipka_nahoru": ("mdi:arrow-up-bold", 0x04),
-    "sipka_dolu":   ("mdi:arrow-down-bold", 0x06),
-    "zpet":         ("mdi:home", 0x02),
-    "enter":        ("mdi:keyboard-return", 0x05),
+    "sipka_dolu": ("mdi:arrow-down-bold", 0x06),
+    "zpet": ("mdi:home", 0x02),
+    "enter": ("mdi:keyboard-return", 0x05),
     "zmena_rezimu": ("mdi:tune", 0x01),
-    "zap_vyp":      ("mdi:power", 0x03),
+    "zap_vyp": ("mdi:power", 0x03),
 }
 
 

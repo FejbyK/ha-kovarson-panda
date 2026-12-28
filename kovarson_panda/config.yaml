@@ -12,6 +12,7 @@ ingress_port: 8099
 ingress_entry: "/"
 panel_icon: "mdi:fire"
 panel_title: "Kovarson Panda"
+panel_admin: true
 services:
   - mqtt:want
 map:
