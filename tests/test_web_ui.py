@@ -127,6 +127,11 @@ class TestWebUI(unittest.TestCase):
             self.assertIn("led-on-blue", html)
             self.assertIn("led-off-blue", html)
             self.assertIn("Řídící jednotka", html)
+            self.assertIn("prefers-color-scheme: light", html)
+            self.assertIn("theme-light", html)
+            self.assertIn("theme-dark", html)
+            self.assertIn("--primary-background-color", html)
+            self.assertIn("syncHaTheme", html)
 
             code, headers, body = self._request(server, "/api/state")
             self.assertEqual(code, 200)

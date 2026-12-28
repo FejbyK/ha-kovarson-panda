@@ -7,6 +7,7 @@
 - **Bezpečnostní pojistky ručního režimu**: blokace aktivace a zapínání zařízení při aktivním alarmu kotle, zákaz ne-manuálních navigačních maker (`climate`, zápisy parametrů, synchronizace času, čtení teplot/parametrů/servisu) během ručního režimu, automatické pozastavení všech 3 pozadí auto-maker, živá synchronizace při ovládání na fyzickém/virtuálním panelu a přeskočení `5 s` ochranné prodlevy tlačítka `zap_vyp` během ručního podávání (okamžité zastavení podavače).
 - Přidána ochrana proti falešným alarmům pro obrazovky `Rucni ovladani` v `alarms.py` (`cs`/`sk`/`pl`/`en`/`de`) a aktualizovány `FEATURES.md`, `FEATURES.en.md` i `DOCS.md`.
 - **Přísná kontrola CRC-8 (`strict_crc: true`) zapnuta ve výchozím nastavení** (po ověření 100 % shody na >91 000 reálných rámcích); při 50 po sobě jdoucích selháních CRC doplněk vypíše jednorázové varování s odkazem na zálohu `strict_crc: false` pro případ jiné revize firmware.
+- **Automatické světlé/tmavé pozadí Ingress Web UI** (`web_ui.py`): pozadí kolem jednotky, síla stínu i čitelnost odkazů `CARD` / `JSON` se živě přizpůsobují aktivnímu motivu Home Assistantu (čtením `--primary-background-color` a `darkMode` z rodičovského okna HA s fallbackem na `prefers-color-scheme: light`).
 
 ## 1.13.3
 

@@ -195,12 +195,46 @@ _INDEX_HTML = r"""<!DOCTYPE html>
 <title>Kovarson Panda</title>
 <style>
 * { box-sizing: border-box; }
+:root {
+  color-scheme: dark;
+  --page-bg-color: #0d0f13;
+  --page-bg-image: radial-gradient(ellipse at 50% 42%, #1d2026 0%, #0d0f13 62%, #07080a 100%);
+  --stage-shadow: drop-shadow(0 32px 58px rgba(0, 0, 0, 0.85));
+  --peek-color: rgba(255, 255, 255, 0.45);
+}
+@media (prefers-color-scheme: light) {
+  :root:not(.theme-dark) {
+    color-scheme: light;
+    --page-bg-color: #f5f6f8;
+    --page-bg-image: radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 65%, rgba(15, 23, 42, 0.05) 100%);
+    --stage-shadow: drop-shadow(0 22px 38px rgba(15, 23, 42, 0.28));
+    --peek-color: rgba(15, 23, 42, 0.52);
+  }
+}
+:root.theme-light {
+  color-scheme: light;
+  --page-bg-color: var(--ha-bg, #f5f6f8);
+  --page-bg-image: radial-gradient(ellipse at 50% 42%, rgba(255, 255, 255, 0.55) 0%, rgba(255, 255, 255, 0) 65%, rgba(15, 23, 42, 0.05) 100%);
+  --stage-shadow: drop-shadow(0 22px 38px rgba(15, 23, 42, 0.28));
+  --peek-color: rgba(15, 23, 42, 0.52);
+}
+:root.theme-dark {
+  color-scheme: dark;
+  --page-bg-color: #0d0f13;
+  --page-bg-image: radial-gradient(ellipse at 50% 42%, #1d2026 0%, #0d0f13 62%, #07080a 100%);
+  --stage-shadow: drop-shadow(0 32px 58px rgba(0, 0, 0, 0.85));
+  --peek-color: rgba(255, 255, 255, 0.45);
+}
 html, body {
   margin: 0;
   padding: 0;
   width: 100%;
   height: 100%;
-  background: radial-gradient(ellipse at 50% 42%, #1d2026 0%, #0d0f13 62%, #07080a 100%);
+  background-color: var(--page-bg-color);
+  transition: background-color 0.2s ease;
+}
+body {
+  background-image: var(--page-bg-image);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -214,7 +248,8 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  filter: drop-shadow(0 32px 58px rgba(0, 0, 0, 0.85));
+  filter: var(--stage-shadow);
+  transition: filter 0.2s ease;
 }
 svg#panda-unit {
   width: 100%;
@@ -310,10 +345,10 @@ svg#panda-unit {
   right: 10px;
   bottom: 8px;
   font-size: 11px;
-  color: rgba(255,255,255,0.45);
+  color: var(--peek-color);
   text-decoration: none;
   opacity: 0;
-  transition: opacity 0.2s ease;
+  transition: opacity 0.2s ease, color 0.2s ease;
 }
 .diag-peek:hover { opacity: 0.9; }
 </style>
@@ -907,6 +942,158 @@ svg#panda-unit {
     }
   }
 
+  function parseRgb(color) {
+    if (!color || typeof color !== "string") return null;
+    const raw = color.trim();
+    if (!raw) return null;
+    let m = raw.match(/^#([0-9a-f]{3})$/i);
+    if (m) {
+      const h = m[1];
+      return [
+        parseInt(h[0] + h[0], 16),
+        parseInt(h[1] + h[1], 16),
+        parseInt(h[2] + h[2], 16)
+      ];
+    }
+    m = raw.match(/^#([0-9a-f]{6})$/i);
+    if (m) {
+      const h = m[1];
+      return [
+        parseInt(h.slice(0, 2), 16),
+        parseInt(h.slice(2, 4), 16),
+        parseInt(h.slice(4, 6), 16)
+      ];
+    }
+    m = raw.match(/^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+%?))?\s*\)$/i)
+      || raw.match(/^rgba?\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i);
+    if (!m) return null;
+    if (m[4] !== undefined) {
+      const alpha = m[4].endsWith("%") ? parseFloat(m[4]) / 100 : parseFloat(m[4]);
+      if (!Number.isFinite(alpha) || alpha <= 0.05) return null;
+    }
+    const clamp = (v) => Math.max(0, Math.min(255, Math.round(parseFloat(v))));
+    const rgb = [clamp(m[1]), clamp(m[2]), clamp(m[3])];
+    return rgb.every(Number.isFinite) ? rgb : null;
+  }
+
+  function isColorDark(rgb) {
+    return (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) < 128;
+  }
+
+  function findHaContext() {
+    let fallback = null;
+    try {
+      let win = window;
+      for (let i = 0; i < 4; i++) {
+        if (!win.parent || win.parent === win) break;
+        const parentWin = win.parent;
+        const parentDoc = parentWin.document;
+        if (!parentDoc) break;
+        const haEl = parentDoc.querySelector("home-assistant");
+        if (haEl) return { win: parentWin, doc: parentDoc, haEl };
+        if (!fallback) fallback = { win: parentWin, doc: parentDoc, haEl: null };
+        win = parentWin;
+      }
+    } catch (_) {}
+    return fallback;
+  }
+
+  function detectHaTheme(ctx) {
+    if (!ctx) return null;
+    try {
+      const themes = ctx.haEl && ctx.haEl.hass && ctx.haEl.hass.themes;
+      const darkMode = themes && typeof themes.darkMode === "boolean" ? themes.darkMode : null;
+      const rootStyle = ctx.win.getComputedStyle(ctx.doc.documentElement);
+      const candidates = [
+        rootStyle.getPropertyValue("--primary-background-color"),
+        ctx.haEl ? ctx.win.getComputedStyle(ctx.haEl).getPropertyValue("--primary-background-color") : "",
+        rootStyle.backgroundColor,
+        ctx.doc.body ? ctx.win.getComputedStyle(ctx.doc.body).backgroundColor : ""
+      ];
+      let bgRgb = null;
+      for (const candidate of candidates) {
+        const parsed = parseRgb(candidate);
+        if (parsed) {
+          bgRgb = parsed;
+          break;
+        }
+      }
+      const isDark = darkMode !== null ? darkMode : (bgRgb ? isColorDark(bgRgb) : null);
+      if (isDark === null) return null;
+      return {
+        isDark,
+        bgCss: bgRgb ? `rgb(${bgRgb[0]}, ${bgRgb[1]}, ${bgRgb[2]})` : null,
+        bgDark: bgRgb ? isColorDark(bgRgb) : null
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  let haCtx = null;
+  let lastThemeKey = "";
+
+  function syncHaTheme() {
+    if (!haCtx || !haCtx.haEl) {
+      haCtx = findHaContext();
+    }
+    const info = detectHaTheme(haCtx);
+    const root = document.documentElement;
+    if (!info) {
+      if (lastThemeKey === "auto") return;
+      lastThemeKey = "auto";
+      root.classList.remove("theme-light", "theme-dark");
+      root.style.removeProperty("--ha-bg");
+      return;
+    }
+    const lightBg = !info.isDark && info.bgCss && info.bgDark === false ? info.bgCss : "";
+    const key = `${info.isDark ? "dark" : "light"}|${lightBg}`;
+    if (key === lastThemeKey) return;
+    lastThemeKey = key;
+    root.classList.toggle("theme-light", !info.isDark);
+    root.classList.toggle("theme-dark", info.isDark);
+    if (lightBg) {
+      root.style.setProperty("--ha-bg", lightBg);
+    } else {
+      root.style.removeProperty("--ha-bg");
+    }
+  }
+
+  function setupThemeSync() {
+    syncHaTheme();
+    if (window.matchMedia) {
+      const mq = window.matchMedia("(prefers-color-scheme: light)");
+      const onMqChange = () => syncHaTheme();
+      if (mq.addEventListener) mq.addEventListener("change", onMqChange);
+      else if (mq.addListener) mq.addListener(onMqChange);
+    }
+    let observer = null;
+    if (haCtx && window.MutationObserver) {
+      try {
+        observer = new MutationObserver(() => syncHaTheme());
+        observer.observe(haCtx.doc.documentElement, { attributes: true, attributeFilter: ["style", "class"] });
+        if (haCtx.haEl) {
+          observer.observe(haCtx.haEl, { attributes: true, attributeFilter: ["style", "class"] });
+        }
+      } catch (_) {
+        observer = null;
+      }
+    }
+    document.addEventListener("visibilitychange", () => syncHaTheme());
+    window.addEventListener("focus", () => syncHaTheme());
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") syncHaTheme();
+    }, 1500);
+    window.addEventListener("pagehide", () => {
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+      window.clearInterval(timer);
+    });
+  }
+
+  setupThemeSync();
   buildSevenSeg();
   document.querySelectorAll(".hw-btn").forEach(btn => {
     btn.addEventListener("click", () => sendButton(btn.dataset.btn));
