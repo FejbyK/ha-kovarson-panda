@@ -177,6 +177,7 @@ Vše se nastavuje v Home Assistantu v záložce **Konfigurace** doplňku (`kovar
 | `enable_water_heater`              | `false`            | Vytvoří nativní entitu `water_heater` pro TUV. Nechte vypnuté, pokud čidlo TUV používáte na něco jiného (třeba na teplotu radiátorů).         |
 | `tuv_sensor_name`                  | `""`               | Vlastní název senzoru `teplota_tuv` v HA (např. `Teplota radiátorů`) beze změny `unique_id`.                                                  |
 | `enable_web_ui`                    | `true`             | Zapne virtuální panel kotle v postranním menu Home Assistantu (Ingress).                                                                      |
+| `auto_install_card`                | `true`             | Při startu zkopíruje `kovarson-panda-card.js` do `/config/www/kovarson_panda/` a automaticky zaregistruje Lovelace zdroj v HA (Storage mode). |
 | `language`                         | `"auto"`           | Jazyk názvů entit: `auto` převezme jazyk z HA (`cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`, ostatní padají do `en`), nebo lze vybrat ručně. |
 | `debug`                            | `false`            | Podrobnější logování komunikace a průchodu menu do logu doplňku.                                                                              |
 
@@ -202,13 +203,22 @@ Je dostupný dvěma způsoby:
 
 ### Přidání karty na dashboard
 
-1. Stáhněte `kovarson-panda-card.js` z webového rozhraní doplňku (po najetí myší do pravého dolního rohu se objeví odkaz **`CARD`**) nebo přímo z repozitáře ([kovarson_panda/kovarson-panda-card.js](kovarson_panda/kovarson-panda-card.js)) a uložte jej do `/config/www/kovarson-panda-card.js`.
-2. V Home Assistantu otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a typ **JavaScript modul**.
-3. Přidejte kartu na dashboard:
+Při spuštění pod Home Assistant Supervisor (výchozí volba `auto_install_card: true`) doplněk kartu **sám nainstaluje** do `/config/www/kovarson_panda/kovarson-panda-card.js` a zaregistruje (příp. při aktualizaci doplňku rovnou obnoví) jako Lovelace zdroj.
+
+1. Po spuštění doplňku obnovte stránku Home Assistantu *(pokud složka `/config/www` dříve neexistovala, jednou restartujte HA Core)*.
+2. Na libovolném dashboardu klikněte na **Přidat kartu → Kovarson Panda**, nebo v YAML vložte:
 
 ```yaml
 type: custom:kovarson-panda-card
 ```
+
+<details>
+<summary>Ruční instalace karty (YAML režim zdrojů nebo čistý Docker)</summary>
+
+1. Stáhněte `kovarson-panda-card.js` z webového rozhraní doplňku (po najetí myší do pravého dolního rohu se objeví odkaz **`CARD`**) nebo přímo z repozitáře ([kovarson_panda/kovarson-panda-card.js](kovarson_panda/kovarson-panda-card.js)) a uložte jej do `/config/www/kovarson_panda/kovarson-panda-card.js`.
+2. V Home Assistantu otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson_panda/kovarson-panda-card.js` a typ **JavaScript modul** (v YAML režimu přidejte pod `lovelace: resources:`).
+
+</details>
 
 Ve výchozím nastavení panel pouze zobrazuje stav kotle. Pokud chcete přes 6 tlačítek kotel i ovládat, zapněte v konfiguraci doplňku `allow_raw_buttons: true`. Další volitelné parametry karty (např. `disable_buttons: true` nebo ruční přiřazení entit) najdete v [kovarson_panda/DOCS.md](kovarson_panda/DOCS.md).
 

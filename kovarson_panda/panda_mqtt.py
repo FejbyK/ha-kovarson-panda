@@ -68,6 +68,7 @@ from state_machine import (
     ServiceMenuReadController,
     TimeSyncController,
 )
+from card_installer import auto_install_lovelace_card
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
@@ -364,6 +365,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
     enable_water_heater = bool(opts.get("enable_water_heater", False))
     tuv_sensor_name = validate_tuv_sensor_name(opts.get("tuv_sensor_name") or "")
     enable_web_ui = bool(opts.get("enable_web_ui", True))
+    auto_install_card = bool(opts.get("auto_install_card", True))
     language = str(opts.get("language") or "auto").strip().lower()
     debug = bool(opts.get("debug", False))
 
@@ -391,6 +393,7 @@ def load_config(options_path: str = OPTIONS_PATH) -> dict:
         "enable_water_heater": enable_water_heater,
         "tuv_sensor_name": tuv_sensor_name,
         "enable_web_ui": enable_web_ui,
+        "auto_install_card": auto_install_card,
         "language": language,
         "debug": debug,
     }
@@ -1334,6 +1337,12 @@ def main() -> int:
         lang, lang_source = resolve_language(cfg["language"], supervisor_token=supervisor_token)
         local_tz, tz_source = resolve_timezone(supervisor_token=supervisor_token)
         resolve_supervisor_mqtt(cfg, supervisor_token)
+        if cfg.get("auto_install_card", True):
+            auto_install_lovelace_card(
+                addon_version=ADDON_VERSION,
+                supervisor_token=supervisor_token,
+                stop_event=stop_event,
+            )
     finally:
         supervisor_token = None
 
@@ -1408,6 +1417,7 @@ def main() -> int:
             "allow_service_write": cfg["allow_service_write"],
             "allow_manual_control": cfg["allow_manual_control"],
             "enable_water_heater": cfg["enable_water_heater"],
+            "auto_install_card": cfg["auto_install_card"],
             "panel_address": cfg["panel_address"],
             "strict_crc": cfg["strict_crc"],
             "lang": lang,

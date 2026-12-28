@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Zapnout webové rozhraní (Ingress)
     description: Zpřístupní živý virtuální panel kotle a RS485 diagnostiku přímo v postranním panelu Home Assistantu.
+  auto_install_card:
+    name: Automaticky nainstalovat Lovelace kartu
+    description: Při startu zkopíruje kovarson-panda-card.js do /config/www/kovarson_panda/ a automaticky jej zaregistruje jako Lovelace zdroj v Home Assistantu (Storage mode).
   language:
     name: Jazyk entit
     description: "auto = automaticky podle jazyka Home Assistantu (cs, sk, en, pl, de, hu, ru, uk, it, fr; ostatní -> en), nebo ruční volba."

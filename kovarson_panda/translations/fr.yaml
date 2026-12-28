@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Activer l'interface web (Ingress)
     description: Affiche le panneau virtuel en direct de la chaudière et le diagnostic RS485 dans la barre latérale de Home Assistant.
+  auto_install_card:
+    name: Installer automatiquement la carte Lovelace
+    description: Copie kovarson-panda-card.js dans /config/www/kovarson_panda/ au démarrage et l'enregistre automatiquement comme ressource Lovelace dans Home Assistant (mode Storage).
   language:
     name: Langue des entités
     description: "auto = détecter depuis Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr ; autres -> en) ou choix manuel."

@@ -2,9 +2,13 @@
  * Kovarson Panda Custom Lovelace Card
  * Zero-dependency Home Assistant dashboard card mirroring the physical front panel.
  *
- * Installation:
- *   1. Copy this file to /config/www/kovarson-panda-card.js
- *   2. Add Lovelace resource /local/kovarson-panda-card.js (type: JavaScript Module)
+ * Automatic installation (HA Add-on default, auto_install_card: true):
+ *   The add-on copies this file to /config/www/kovarson_panda/kovarson-panda-card.js
+ *   and registers the Lovelace resource automatically on startup.
+ *
+ * Manual installation (YAML resource mode / standalone Docker):
+ *   1. Copy this file to /config/www/kovarson_panda/kovarson-panda-card.js
+ *   2. Add Lovelace resource /local/kovarson_panda/kovarson-panda-card.js (type: JavaScript Module)
  *   3. Add card: type: custom:kovarson-panda-card
  */
 

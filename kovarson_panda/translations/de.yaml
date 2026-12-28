@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Weboberfläche aktivieren (Ingress)
     description: Zeigt das virtuelle Live-Bedienfeld und die RS485-Diagnose direkt in der Home-Assistant-Seitenleiste an.
+  auto_install_card:
+    name: Lovelace-Karte automatisch installieren
+    description: Kopiert kovarson-panda-card.js beim Start nach /config/www/kovarson_panda/ und registriert sie automatisch als Lovelace-Ressource in Home Assistant (Storage-Modus).
   language:
     name: Sprache der Entitäten
     description: "auto = Sprache aus Home Assistant übernehmen (cs, sk, en, pl, de, hu, ru, uk, it, fr; andere -> en) oder manuell wählen."

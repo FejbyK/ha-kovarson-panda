@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Webes felület engedélyezése (Ingress)
     description: Elérhetővé teszi az élő virtuális kazánpanelt és az RS485 diagnosztikát a Home Assistant oldalsávjában.
+  auto_install_card:
+    name: Lovelace kártya automatikus telepítése
+    description: Indításkor bemásolja a kovarson-panda-card.js fájlt a /config/www/kovarson_panda/ mappába, és automatikusan regisztrálja Lovelace erőforrásként a Home Assistantban (Storage mód).
   language:
     name: Entitások nyelve
     description: "auto = Home Assistant nyelvének automatikus érzékelése (cs, sk, en, pl, de, hu, ru, uk, it, fr; egyéb -> en) vagy kézi választás."

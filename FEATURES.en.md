@@ -145,7 +145,7 @@ Alarms and sensor faults are parsed from LCD text across all screens (filtering 
 | Multilingual boiler LCD parser            |   ✅   | Parses menus, day names, boiler states, DHW priority, and alarms in `cs`, `sk`, `pl`, `en`, and `de`                                      |
 | Live LCD preview in HA                    |   ✅   | `lcd_displej` sensor with `line_1..line_4`, `screen`, `is_main_screen`, and `edit_mode`; suppressed during background macros              |
 | Virtual panel (Ingress Web UI)            |   ✅   | Front panel directly in the HA sidebar (`enable_web_ui: true`) matching HA's light/dark theme                                             |
-| Lovelace card (`kovarson-panda-card.js`)  |   ✅   | Same front panel on any HA dashboard (including mobile app & Nabu Casa), downloadable from `/api/card.js`                                 |
+| Lovelace card (`kovarson-panda-card.js`)  |   ✅   | Same front panel on any HA dashboard (including mobile app & Nabu Casa); auto-installed and registered on startup (`auto_install_card: true`) |
 | Configurable panel address & CRC-8        |   ✅   | Select `panel_address` (`1–3`) and strict incoming CRC-8 validation (`strict_crc: true`, with `false` fallback for other firmware revs)   |
 | Low USB latency & edit safety guards      |   ✅   | Automatic FTDI `latency_timer=1ms`, 1× press + 2× release, and immediate `BACK` abort if edit mode is entered unexpectedly                  |
 | Network RS485 bridge (`serial_url`)       |   ✅   | Supports `socket://host:port` and `rfc2217://host:port` (Waveshare RS485 TO ETH, Elfin EW11, `ser2net`)                                   |

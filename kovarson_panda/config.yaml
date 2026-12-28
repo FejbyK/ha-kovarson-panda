@@ -4,6 +4,7 @@ version: "1.14.0"
 slug: "kovarson_panda"
 url: "https://github.com/FejbyK/ha-kovarson-panda"
 init: false
+apparmor: true
 uart: true
 homeassistant_api: true
 ingress: true
@@ -15,6 +16,7 @@ services:
   - mqtt:want
 map:
   - ssl:ro
+  - homeassistant_config:rw
 arch:
   - amd64
   - aarch64
@@ -44,6 +46,7 @@ options:
   enable_water_heater: false
   tuv_sensor_name: ""
   enable_web_ui: true
+  auto_install_card: true
   language: "auto"
   debug: false
 schema:
@@ -70,5 +73,6 @@ schema:
   enable_water_heater: bool
   tuv_sensor_name: str?
   enable_web_ui: bool
+  auto_install_card: bool
   language: list(auto|cs|sk|en|pl|de|hu|ru|uk|it|fr)
   debug: bool

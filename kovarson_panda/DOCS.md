@@ -43,13 +43,15 @@ Vestavěné webové rozhraní (**Ingress**, `enable_web_ui: true`) vykresluje ž
 
 Karta `kovarson-panda-card.js` zobrazuje stejný panel na libovolném dashboardu (funguje i v mobilní aplikaci a přes Nabu Casa) a entity si najde sama ve všech 10 jazycích.
 
-1. Stáhněte `kovarson-panda-card.js` přes odkaz **`CARD`** ve webovém rozhraní doplňku (nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do `/config/www/kovarson-panda-card.js`.
-2. V Home Assistantu otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a typ **JavaScript modul**.
-3. Přidejte kartu na dashboard:
+- **Automatická instalace (výchozí, `auto_install_card: true`):** Při spuštění pod HA Supervisor doplněk kartu sám zkopíruje do `/config/www/kovarson_panda/kovarson-panda-card.js` a přes WebSocket API (`ws://supervisor/core/websocket`) zaregistruje nebo aktualizuje Lovelace zdroj `/local/kovarson_panda/kovarson-panda-card.js?v=...` (případný starší ruční zdroj `/local/kovarson-panda-card.js` sám přemigruje). Pak stačí obnovit prohlížeč a přidat kartu **Kovarson Panda**:
 
 ```yaml
 type: custom:kovarson-panda-card
 ```
+
+*(Pokud složka `/config/www` dříve neexistovala, jednou restartujte Home Assistant Core, aby se aktivovala cesta `/local`.)*
+
+- **Ruční instalace (YAML režim zdrojů nebo standalone Docker):** Stáhněte `kovarson-panda-card.js` přes odkaz **`CARD`** ve webovém rozhraní doplňku (nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`), uložte jej do `/config/www/kovarson_panda/kovarson-panda-card.js` a přidejte zdroj `/local/kovarson_panda/kovarson-panda-card.js` (typ **JavaScript modul**).
 
 Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`. Volitelně můžete v YAML karty nastavit `entity_prefix`, `disable_buttons: true` nebo konkrétní entity `lcd_entity`, `temperature_entity`, `status_entity`, `alarm_entity`, `climate_entity` a `buttons`.
 
@@ -58,6 +60,6 @@ Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`. Voliteln�
 ## Zabezpečení a spolehlivost
 
 - **MQTT ACL a TLS:** Vyplatí se vytvořit vyhrazeného MQTT uživatele a v Mosquitto omezit ostatním zařízením zápis do `<base_topic>/cmd/#`. Při připojení k brokeru mimo lokální `core-mosquitto` zapněte `mqtt_tls: true` (případně port `8883`) a nechte ověřování certifikátu zapnuté (`mqtt_tls_insecure: false`). Vlastní CA certifikát dejte do `/ssl/` a cestu uveďte v `mqtt_ca_cert`.
-- **Oprávnění doplňku (`homeassistant_api: true`):** Používá se jednorázově při startu pro zjištění jazyka HA (`language: auto`) a případné načtení MQTT služby ze Supervisoru. Hned po startu doplněk smaže `SUPERVISOR_TOKEN` z prostředí a shodí oprávnění na neprivilegovaného uživatele `appuser`.
+- **Oprávnění doplňku (`homeassistant_api: true`, `homeassistant_config:rw`, vlastní AppArmor profil `apparmor.txt`):** Používají se jednorázově při startu pro zjištění jazyka a časového pásma HA, případné načtení MQTT služby ze Supervisoru a (při `auto_install_card: true`) zkopírování `kovarson-panda-card.js` do `/config/www/kovarson_panda/` s registrací Lovelace zdroje. Vlastní profil `apparmor.txt` na úrovni jádra omezuje přístup do `/homeassistant` výhradně na složku `/homeassistant/www/kovarson_panda/` (čtení i zápis `configuration.yaml`, `secrets.yaml` a `.storage/` je blokováno), zakazuje raw síťové sockety a povoluje jen sériová zařízení a potřebné systémové cesty. Hned po startu doplněk navíc smaže `SUPERVISOR_TOKEN` z prostředí a shodí oprávnění na neprivilegovaného uživatele `appuser`.
 - **Ochrana proti chybným příkazům a rušení:** Retainované zprávy v `<base_topic>/cmd/+` se ignorují, příkazy vyžadují přesný payload (`PRESS`, `heat`/`off`), vypínač má `5 s` ochrannou prodlevu (mimo ruční režim, aby šel podavač hned zastavit) a hodnoty z RS485 se publikují až po shodě dvou po sobě jdoucích rámců a kontrole fyzikálních mezí.
 - **Dostupnost (LWT):** Při pádu doplňku, odpojení převodníku nebo výpadku RS485 delším než 60 s přejde `<base_topic>/availability` na `offline`, takže v HA nezůstanou staré teploty tvářící se jako aktuální.

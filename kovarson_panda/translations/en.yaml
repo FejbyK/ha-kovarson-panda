@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Enable web UI (Ingress)
     description: Exposes the live virtual boiler panel and RS485 diagnostics directly in the Home Assistant sidebar.
+  auto_install_card:
+    name: Automatically install Lovelace card
+    description: Copies kovarson-panda-card.js to /config/www/kovarson_panda/ on startup and automatically registers it as a Home Assistant Lovelace resource (Storage mode).
   language:
     name: Entity language
     description: "auto = detect from Home Assistant language (cs, sk, en, pl, de, hu, ru, uk, it, fr; others -> en), or select manually."

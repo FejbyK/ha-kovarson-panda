@@ -145,7 +145,7 @@ Alarmy a poruchy čidel se čtou z textu LCD napříč obrazovkami (s filtrován
 | Vícejazyčný parser displeje kotle           |  ✅  | Rozumí textům menu, dnům, stavům, prioritě TUV i alarmům v `cs`, `sk`, `pl`, `en` a `de`                                                 |
 | Živý náhled LCD v HA                        |  ✅  | Senzor `lcd_displej` s atributy `line_1..line_4`, `screen`, `is_main_screen` a `edit_mode`; během automatických maker na pozadí neproblikává |
 | Virtuální panel (Ingress Web UI)            |  ✅  | Čelní panel kotle přímo v postranním menu HA (`enable_web_ui: true`) se světlým/tmavým pozadím podle motivu HA                           |
-| Lovelace karta (`kovarson-panda-card.js`)   |  ✅  | Stejný čelní panel na libovolný dashboard (funguje i v mobilní aplikaci a přes Nabu Casa), stažení přes `/api/card.js`                   |
+| Lovelace karta (`kovarson-panda-card.js`)   |  ✅  | Stejný čelní panel na libovolný dashboard (funguje i v mobilní aplikaci a přes Nabu Casa); automatická instalace a registrace zdroje při startu (`auto_install_card: true`) |
 | Nastavitelná adresa panelu a CRC-8          |  ✅  | Volba `panel_address` (`1–3`) a kontrola příchozích rámců `strict_crc: true` (s možností vypnout pro jiné revize firmware)               |
 | Nízká latence USB a pojistky editace        |  ✅  | Automatické nastavení FTDI `latency_timer=1ms`, 1× stisk + 2× uvolnění a okamžité zrušení přes `BACK` při nechtěném vstupu do editace    |
 | Síťový RS485 převodník (`serial_url`)       |  ✅  | Podpora `socket://host:port` a `rfc2217://host:port` (Waveshare RS485 TO ETH, Elfin EW11, `ser2net`)                                     |

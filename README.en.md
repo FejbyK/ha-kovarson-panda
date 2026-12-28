@@ -177,6 +177,7 @@ All options live in the add-on's **Configuration** tab (`kovarson_panda/config.y
 | `enable_water_heater`              | `false`            | Registers a native `water_heater` entity for DHW. Leave off if you use the DHW sensor input for something else (like radiator temperature).      |
 | `tuv_sensor_name`                  | `""`               | Custom display name for `teplota_tuv` in HA (e.g. `Radiator temperature`) without changing its `unique_id`.                                      |
 | `enable_web_ui`                    | `true`             | Enables the virtual boiler panel in the Home Assistant sidebar (Ingress).                                                                        |
+| `auto_install_card`                | `true`             | Copies `kovarson-panda-card.js` to `/config/www/kovarson_panda/` on startup and automatically registers it as a Lovelace resource (Storage mode).|
 | `language`                         | `"auto"`           | Entity language: `auto` follows Home Assistant (`cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`; others fall back to `en`), or pick manually. |
 | `debug`                            | `false`            | Extra logging of RS485 traffic and menu traversal in the add-on log.                                                                             |
 
@@ -202,13 +203,22 @@ You can use it in two places:
 
 ### Adding the card to a dashboard
 
-1. Download `kovarson-panda-card.js` either from the add-on Web UI (hover the bottom-right corner and click **`CARD`**) or directly from the repository ([kovarson_panda/kovarson-panda-card.js](kovarson_panda/kovarson-panda-card.js)), and save it to `/config/www/kovarson-panda-card.js`.
-2. In Home Assistant go to **Settings → Dashboards → Resources → Add Resource**, set URL to `/local/kovarson-panda-card.js` and type to **JavaScript Module**.
-3. Add the card to a dashboard:
+When running under Home Assistant Supervisor (default `auto_install_card: true`), the add-on **automatically installs** the card to `/config/www/kovarson_panda/kovarson-panda-card.js` and registers (or updates on upgrade) the Lovelace resource for you.
+
+1. After starting the add-on, refresh Home Assistant in your browser *(if `/config/www` did not exist before, restart Home Assistant Core once)*.
+2. On any dashboard click **Add card → Kovarson Panda**, or add it via YAML:
 
 ```yaml
 type: custom:kovarson-panda-card
 ```
+
+<details>
+<summary>Manual installation (YAML resource mode or standalone Docker)</summary>
+
+1. Download `kovarson-panda-card.js` from the add-on Web UI (hover the bottom-right corner and click **`CARD`**) or directly from the repository ([kovarson_panda/kovarson-panda-card.js](kovarson_panda/kovarson-panda-card.js)), and save it to `/config/www/kovarson_panda/kovarson-panda-card.js`.
+2. In Home Assistant go to **Settings → Dashboards → Resources → Add Resource**, set URL to `/local/kovarson_panda/kovarson-panda-card.js` and type to **JavaScript Module** (or declare it under `lovelace: resources:` in YAML mode).
+
+</details>
 
 By default the panel is view-only. Enable `allow_raw_buttons: true` in the add-on configuration if you want the 6 buttons to be clickable. Optional YAML overrides (`disable_buttons: true`, custom entity IDs, etc.) are documented in [kovarson_panda/DOCS.md](kovarson_panda/DOCS.md).
 

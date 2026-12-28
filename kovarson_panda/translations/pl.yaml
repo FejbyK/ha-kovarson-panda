@@ -68,6 +68,9 @@ configuration:
   enable_web_ui:
     name: Włącz interfejs WWW (Ingress)
     description: Udostępnia na żywo wirtualny panel kotła oraz diagnostykę RS485 w panelu bocznym Home Assistant.
+  auto_install_card:
+    name: Automatycznie zainstaluj kartę Lovelace
+    description: Przy starcie kopiuje kovarson-panda-card.js do /config/www/kovarson_panda/ i automatycznie rejestruje go jako zasób Lovelace w Home Assistant (tryb Storage).
   language:
     name: Język encji
     description: "auto = wykryj z języka Home Assistant (cs, sk, en, pl, de, hu, ru, uk, it, fr; pozostałe -> en) lub wybierz ręcznie."
