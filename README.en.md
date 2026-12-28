@@ -4,15 +4,11 @@
 
 # Kovarson Panda for Home Assistant
 
-**RS485 → MQTT bridge for Kovarson Panda boilers – live temperatures, component states, main & service menu read/write,
-manual control, exact `:00` clock sync, photorealistic virtual panel (Ingress Web UI & Lovelace card), and a
-Climate entity with MQTT Auto-Discovery.**
+Home Assistant add-on that bridges a **Kovarson Panda** automatic boiler to **MQTT** over **RS485**.
+Reads live temperatures, pump states, alarms, and menu parameters, and optionally lets you control the boiler from Home Assistant.
 
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/addons/)
 [![Version](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FFejbyK%2Fha-kovarson-panda%2Fmain%2Fkovarson_panda%2Fconfig.yaml&query=%24.version&prefix=v&label=Version&style=for-the-badge&labelColor=1F1F1F&color=DF0023)](kovarson_panda/config.yaml)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/Dockerfile)
-[![RS485 → MQTT](https://img.shields.io/badge/RS485-MQTT-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/panda_mqtt.py)
-[![MQTT Auto-Discovery](https://img.shields.io/badge/MQTT-Auto--Discovery-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery)
 
 [Čeština](README.md) | **English**
 
@@ -20,166 +16,95 @@ Climate entity with MQTT Auto-Discovery.**
 
 ---
 
-## Features
+## What it does
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Live temperatures &amp; component states</strong><br />
-      Continuously reads the current and target boiler temperatures, operating mode, boiler state, alarms, and all 8 status LEDs from the <strong>RS485</strong> bus (USB or TCP/RFC2217 bridge) with strict <strong>CRC-8</strong> validation enabled by default (<code>strict_crc: true</code>).
-    </td>
-    <td width="50%" valign="top">
-      <strong>Automatic auxiliary temperature refresh</strong><br />
-      Periodically switches to the sensor overview screen to read <strong>DHW</strong>, <strong>feeder</strong>, <strong>circulation</strong>, and <strong>underfloor heating</strong> temperatures – automatically deferring during manual browsing or manual control mode.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Main &amp; service menu (read &amp; write)</strong><br />
-      Reads and optionally writes all <strong>13 main menu items</strong> (<code>11 number + 2 select</code> with <code>OFF</code>) and reads all <strong>18 service menu items</strong> (<code>nacist_servisni_parametry</code>; opt-in write for 15 items via <code>allow_service_write</code>, 3 safety/language items 🔒 read-only).
-    </td>
-    <td width="50%" valign="top">
-      <strong>Remote &amp; manual control + virtual panel</strong><br />
-      Emulates a virtual display panel (address <code>1–3</code>, automatic FTDI <code>1 ms</code> low-latency), adds opt-in <strong>manual control</strong> (<code>allow_manual_control</code>: feeder, fan + speed %, CH pump), and provides a photorealistic <strong>Ingress Web UI</strong> &amp; <strong>Lovelace card</strong>.
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <strong>Climate, exact clock sync &amp; 10 languages</strong><br />
-      <code>climate</code> entity with smart offset handling in <code>D/N</code>, <code>EKO</code>, and <code>KAL</code>, direct <code>preset_mode</code>, exact <code>:00</code> clock sync (<em>Waiting for :00</em>), optional <code>water_heater</code> / <code>tuv_sensor_name</code>, and 10 entity languages.
-    </td>
-    <td width="50%" valign="top">
-      <strong>Lightweight, secure &amp; blueprints</strong><br />
-      Minimal Alpine container for <code>amd64</code>, <code>aarch64</code>, <code>armv7</code>, and <code>i386</code>, <strong>TLS</strong> support on port <code>8883</code>, ready-to-use automation blueprints, and automatic cleanup of obsolete entities.
-    </td>
-  </tr>
-</table>
+- **Live temperatures and boiler state:** Continuously reads the current and target boiler temperatures, operating state, mode, alarms, and all 8 front-panel status LEDs from the RS485 bus.
+- **Auxiliary temperature sensors:** Periodically (or on demand) steps to the sensor overview screen to read DHW, feeder, circulation, and underfloor temperatures. Automatically defers if someone is browsing the menu on a physical panel.
+- **Main and service menus:** Reads all 13 main menu parameters and, on demand, all 18 service menu parameters. Writing from Home Assistant is off by default and enabled separately for the main and service menus. Safety limits and controller language stay read-only.
+- **Boiler control and manual mode:** Provides a `climate` entity for power on/off, operating mode switching, and (when writes are enabled) target temperature. You can also opt in to manual control of the feeder, fan, and CH pump (useful during ignition), or direct emulation of the 6 physical buttons.
+- **Clock sync:** Tracks boiler clock drift against Home Assistant and can automatically sync the clock right on the `:00` minute boundary.
+- **Virtual front panel:** Mirrors the physical PANDA front panel both in the Home Assistant sidebar (Ingress) and as a dashboard Lovelace card.
+- **Flexible connection and languages:** Works with USB–RS485 adapters as well as network RS485 bridges (TCP/RFC2217). Registers all entities via MQTT Auto-Discovery in 10 languages.
 
 ---
 
-## Virtual Panel & Lovelace Card
-
-<p align="center">
-  <img alt="Photorealistic Kovarson Panda virtual panel" src="docs/panel-preview.png" width="720" />
-</p>
-
-The same photorealistic front panel (backlit 4-line LCD changing color for normal / edit / alarm modes, red 7-segment
-`°C` readout, 6 blue + 2 red LEDs with panel icons, and 6 clickable buttons) is available both in the built-in
-**Ingress Web UI** (with automatic light/dark background matching Home Assistant's theme) and as a **photorealistic
-Lovelace card (`kovarson-panda-card.js`)** on any dashboard – working in the HA mobile app and remotely via Nabu Casa,
-with automatic entity discovery across all 10 languages.
-
-1. Download `kovarson-panda-card.js` from the add-on Web UI (hover the bottom-right corner → **`CARD`**, endpoint
-   `/api/card.js`, or directly from `kovarson_panda/kovarson-panda-card.js`) and save it to
-   `/config/www/kovarson-panda-card.js`.
-2. In HA go to **Settings → Dashboards → Resources → Add Resource**, set URL `/local/kovarson-panda-card.js` and type
-   **JavaScript Module**.
-3. Add the card to any dashboard:
-
-```yaml
-type: custom:kovarson-panda-card
-```
-
-*(Enable `allow_raw_buttons: true` for the 6 clickable buttons.)*
-
----
-
-## Quick Installation
+## Installation
 
 [![Add repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FFejbyK%2Fha-kovarson-panda)
 
-> [!TIP]
-> Before installing, make sure you have a working **MQTT broker** (e.g. the official **Mosquitto broker** add-on) with
-the **MQTT** integration enabled in Home Assistant, and a **USB–RS485 converter** wired to the boiler bus.
+Before installing, make sure you have a working **MQTT broker** (for example the official **Mosquitto broker** add-on), the **MQTT** integration enabled in Home Assistant, and an RS485 converter wired to the boiler.
 
-1. Click the **Add repository to Home Assistant** button above *(or in HA go to **Settings → Add-ons → Add-on
-   Store → ⋮ → Repositories** → `https://github.com/FejbyK/ha-kovarson-panda`)*.
-2. Search for **Kovarson Panda** in the Add-on Store and install it.
-3. Open the **Configuration** tab, set your serial port (`serial_port`) and MQTT broker credentials.
-4. Start the add-on – once connected to MQTT, the **Kovarson Panda** device automatically appears under **Settings →
-   Devices & services → MQTT**.
+1. Click the button above, or add the repository manually in **Settings → Apps → Install app → ⋮ → Repositories** (`https://github.com/FejbyK/ha-kovarson-panda`).
+2. Find **Kovarson Panda** in the Add-on Store and install it.
+3. Open the **Configuration** tab and pick your serial port (`serial_port`), or enter `serial_url` if you use a network RS485 bridge. For the built-in Mosquitto add-on, the default MQTT settings work out of the box.
+4. Start the add-on. Once valid RS485 frames arrive, the **Kovarson Panda** device shows up under **Settings → Devices & services → MQTT**.
 
 <details>
-<summary>Standalone Docker run and wiring tips</summary>
+<summary>Running standalone in Docker (without HA Supervisor)</summary>
 
-- **Stable serial device path**: instead of `/dev/ttyUSB0`, use a persistent `/dev/serial/by-id/...` path *(found in HA
-  under **Settings → System → Hardware → All Hardware**)*.
-- **RS485 bus**: the boiler communicates at `57600 baud`; the add-on listens to 19-byte display frames and transmits
-  virtual keypad frames in the 3rd display slot (immediately after packet `aa 02`).
-- **Encrypted MQTT (TLS)**: setting `mqtt_tls: true` or `mqtt_port: 8883` enables TLS encryption with strict certificate
-  verification (for a custom CA, set `mqtt_ca_cert`, e.g. `/ssl/ca.crt`).
-- **Running standalone in Docker (without HA Supervisor)**:
-  ```bash
-  docker build -t kovarson-panda ./kovarson_panda
-  docker run -d --name kovarson-panda \
-    --device=/dev/ttyUSB0:/dev/ttyUSB0 \
-    -v /path/to/options.json:/data/options.json:ro \
-    --restart unless-stopped \
-    kovarson-panda
-  ```
+```bash
+docker build -t kovarson-panda ./kovarson_panda
+docker run -d --name kovarson-panda \
+  --device=/dev/ttyUSB0:/dev/ttyUSB0 \
+  -v /path/to/options.json:/data/options.json:ro \
+  --restart unless-stopped \
+  kovarson-panda
+```
+
+The container runs on Alpine Linux and supports `amd64`, `aarch64`, `armv7`, and `i386`. Where possible, pass a persistent `/dev/serial/by-id/...` device instead of `/dev/ttyUSB0`.
 
 </details>
 
 ---
 
-## Hardware & Wiring (USB–RS485)
+## Hardware & Wiring (RS485)
 
-### Recommended Converter
+### Choosing a converter
 
-> [!TIP]
-> For permanent connection to a boiler controller, choose a converter with **galvanic isolation** (protects both the
-boiler board and your Home Assistant host from ground loops and voltage spikes), an **FTDI (`FT232RNL` / `FT232RL`)** or
-**CP2102** chip, and **automatic TX/RX direction switching**. Quality chips also include a unique serial number so Home
-Assistant keeps a stable `/dev/serial/by-id/...` path.
+For a permanent boiler hookup, pick a converter with **galvanic isolation** (protects both the boiler board and your HA host against ground loops and voltage spikes), an **FTDI (`FT232RNL` / `FT232RL`)** or **CP2102** chip, and automatic TX/RX direction switching. Good chips also expose a unique serial number so Home Assistant keeps a stable `/dev/serial/by-id/...` path (see **Settings → System → Hardware → System Hardware**). On FTDI adapters the add-on automatically lowers USB latency to `1 ms`.
 
-| Converter                                                   | Chip                  | Isolation & protection         | Notes                                                                                                             |
-|-------------------------------------------------------------|-----------------------|--------------------------------|-------------------------------------------------------------------------------------------------------------------|
-| **Waveshare USB TO RS485 (C)** *(recommended)*              | `FT232RNL`            | **Galvanic** + TVS / ESD       | Ideal for boiler installations – screw terminals (`A+`, `B-`, `GND`), status LEDs, and plug-and-play HAOS support |
-| **DSD TECH SH-U11F**                                        | `FT232RL`             | **Galvanic**                   | Isolated alternative with a rugged USB-B connector, screw terminals, and RS485/RS422 support                      |
-| **Waveshare Industrial USB TO RS485** / **DSD TECH SH-U10** | `FT232RNL` / `CP2102` | No *(Waveshare has TVS / ESD)* | Budget-friendly reliable option with native Linux drivers; suitable when galvanic isolation is not required       |
+| Converter                                                   | Chip                  | Isolation & protection | Notes                                                                         |
+|-------------------------------------------------------------|-----------------------|------------------------|-------------------------------------------------------------------------------|
+| **Waveshare USB TO RS485 (C)** *(recommended)*              | `FT232RNL`            | Galvanic + TVS / ESD   | Solid choice for boiler installs, screw terminals (`A+`, `B−`, `GND`), status LEDs |
+| **DSD TECH SH-U11F**                                        | `FT232RL`             | Galvanic               | Isolated alternative with a USB-B connector and screw terminals               |
+| **Waveshare Industrial USB TO RS485** / **DSD TECH SH-U10** | `FT232RNL` / `CP2102` | Non-isolated           | Lower-cost reliable option (Waveshare still includes TVS / ESD protection)    |
 
-*(Avoid the cheapest unbranded non-isolated `CH340` dongles – they often lack surge protection and unique serial
-numbers, causing `/dev/ttyUSB*` assignments to shift after reboots.)*
+Avoid cheap unbranded `CH340` dongles. They usually lack surge protection and unique serial numbers, so their `/dev/ttyUSB*` path can shift across reboots.
 
-### Boiler Wiring Diagram
+If your Home Assistant server isn't near the boiler or remote panel, you can also use an Ethernet or Wi-Fi RS485 bridge (such as Waveshare RS485 TO ETH, Elfin EW11, or `ser2net`) via `serial_url`.
 
-PANDA remote control panels are daisy-chained on a shared bus (see manual section 3, Fig. 5), so the converter can be
-wired in **two ways**:
+### Wiring to the boiler
 
-1. **With an existing remote display *(daisy-chained)*** – a 4-wire cable runs from the boiler to the existing remote
-   panel (e.g. Panel #1 inside the house), and **2 data wires (`INFO+`, `INFO−`) continue from that panel to the
-   USB–RS485 converter**. No need to pull a second cable all the way back to the boiler.
-2. **Without a remote display *(direct)*** – connect the USB–RS485 converter directly to the **rear panel of the PANDA
-   controller**, into the white 4-pin connector **#15** (*Remote control connector*, bottom right below the yellow RCA
-   room thermostat jack).
+PANDA remote panels are daisy-chained on the same bus (manual section 3, Fig. 5), so there are two ways to wire the converter:
 
-In both cases, connect **only the 2 data wires (`INFO+` and `INFO−`)** to the USB–RS485 converter – the converter is
-powered from your Home Assistant USB port.
+1. **Behind an existing remote panel (daisy-chained):** A 4-wire cable already runs from the boiler to your remote panel (e.g. Panel #1 in the house). Tap just the 2 data wires (`INFO+`, `INFO−`) from that panel's connector to the RS485 adapter — no need to run a second cable back to the boiler room.
+2. **Directly to the boiler:** Connect to the white 4-pin socket **#15** on the rear panel of the PANDA controller (*Remote control connector*, bottom right below the yellow RCA room thermostat jack).
+
+In both cases, wire **only the two data lines `INFO+` and `INFO−`** to the RS485 adapter. A USB converter takes its power from the host.
 
 > [!CAUTION]
-> **Always unplug the controller from 230 V mains** before connecting or disconnecting any wiring. The power pins
-(`12V+` and `12V−`) are strictly for powering physical remote panels – **never connect `12V+` to the RS485 data
-terminals**, or you risk damaging the boiler controller, panel, and converter.
+> **Unplug the boiler controller from 230 V mains** before touching any wiring.
+> The `12V+` and `12V−` pins are only for powering physical remote panels. **Never connect `12V+` to the RS485 data terminals** — it will destroy the converter and can damage the boiler board.
 
-**Option 1 – with an existing remote panel (daisy-chained):**
+**Option 1 – behind an existing remote panel (daisy-chained):**
 
 ```mermaid
 flowchart LR
     PANDA_A["Kovarson Panda\n(Panel #0 – Connector #15)"]
     PANEL_A["Remote panel\n(e.g. Panel #1)"]
-    RS485_A["USB–RS485 converter\n(Virtual panel #2)"]
+    RS485_A["USB–RS485 converter\n(Virtual panel, default #2)"]
     HA_A["Home Assistant\n(MQTT Add-on)"]
     PANDA_A -- " 4 wires: 12V+, 12V−,\nINFO+, INFO− " --> PANEL_A
     PANEL_A -- " 2 center pins:\nINFO+ → A+, INFO− → B− " --> RS485_A
     RS485_A -- " USB (57600 baud) " --> HA_A
 ```
 
-**Option 2 – without a remote panel (direct connection):**
+**Option 2 – direct to the boiler controller:**
 
 ```mermaid
 flowchart LR
     PANDA_B["Kovarson Panda\n(Panel #0 – Connector #15)"]
-    RS485_B["USB–RS485 converter\n(Virtual panel #2)"]
+    RS485_B["USB–RS485 converter\n(Virtual panel, default #2)"]
     HA_B["Home Assistant\n(MQTT Add-on)"]
     PANDA_B -- " 2 bottom pins:\nINFO+ → A+, INFO− → B− " --> RS485_B
     RS485_B -- " USB (57600 baud) " --> HA_B
@@ -205,22 +130,19 @@ flowchart LR
     └───────┴───┬───┴───┬───┴───────┘
                 │       │
                 ▼       ▼
-               A+      B−   (USB–RS485 terminals; verify exact order on the panel's rear label)
+               A+      B−   (verify exact pin order on the panel's rear label)
 ```
 
-| Signal     | Socket #15 (boiler) | Remote panel connector        | Wire color (manual) | USB–RS485 terminal                      |
-|------------|---------------------|-------------------------------|---------------------|-----------------------------------------|
-| **12V +**  | Top-left pin        | Outer pin *(see panel label)* | Red                 | **Do not connect** *(panel power only)* |
-| **12V −**  | Top-right pin       | Outer pin *(see panel label)* | Blue                | **Do not connect** *(panel power only)* |
-| **INFO +** | Bottom-left pin     | Center pin                    | Black               | **`A+` (`D+`)**                         |
-| **INFO −** | Bottom-right pin    | Center pin                    | White               | **`B−` (`D−`)**                         |
+| Signal     | Socket #15 (boiler) | Remote panel connector | Wire color (manual) | USB–RS485 terminal |
+|------------|---------------------|------------------------|---------------------|--------------------|
+| **12V +**  | Top-left pin        | Outer pin              | Red                 | Do not connect     |
+| **12V −**  | Top-right pin       | Outer pin              | Blue                | Do not connect     |
+| **INFO +** | Bottom-left pin     | Center pin             | Black               | `A+` (`D+`)        |
+| **INFO −** | Bottom-right pin    | Center pin             | White               | `B−` (`D−`)        |
 
-*(Use a 2-core cable, min. 0.5 mm²; if no readable data arrives, try swapping `A+` and `B−`.)*
+Use a 2-core cable of at least 0.5 mm². If the add-on starts cleanly but receives no valid frames, swap `A+` and `B−`.
 
-- **Panel addresses**: the PANDA controller supports up to 4 panels with addresses `0` (main boiler panel), `1`, `2`,
-  and `3`. This add-on emulates **address `2`** (3rd virtual display), so do not connect a physical remote panel with
-  address `2` at the same time *(for example, main panel `0` → remote panel `1` → USB–RS485 as virtual panel `2` works
-  cleanly without collisions)*.
+**Panel addresses:** The PANDA bus supports addresses `0` (main boiler panel), `1`, `2`, and `3`. By default this add-on emulates address `2`. If you already have a physical panel configured as address `2`, change `panel_address` to `1` or `3` in the add-on configuration to avoid collisions.
 
 </details>
 
@@ -228,193 +150,216 @@ flowchart LR
 
 ## Configuration
 
-Configure the add-on in Home Assistant under the **Configuration** tab (`kovarson_panda/config.yaml`):
+All options live in the add-on's **Configuration** tab (`kovarson_panda/config.yaml`):
 
-| Option                 | Default            | Description                                                                                                                                                                               |
-|------------------------|--------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `serial_port`          | `"/dev/ttyUSB0"`   | Serial port of the USB–RS485 converter *(TTY device picker, recommended: `/dev/serial/by-id/...`)*                                                                                        |
-| `serial_url`           | `""`               | Optional URL for a TCP/RFC2217 RS485 bridge (`socket://host:port` or `rfc2217://host:port`); overrides `serial_port` when set                                                            |
-| `baud_rate`            | `57600`            | RS485 bus baud rate (`1200–115200`)                                                                                                                                                       |
-| `mqtt_host`            | `"core-mosquitto"` | MQTT broker hostname or IP *(keep default for HA's Mosquitto add-on; credentials can be auto-discovered via Supervisor)*                                                                  |
-| `mqtt_port`            | `1883`             | MQTT broker port *(port `8883` automatically enables TLS)*                                                                                                                                |
-| `mqtt_user`            | `""`               | MQTT username *(optional; auto-populated from Supervisor service when using default `core-mosquitto`)*                                                                                    |
-| `mqtt_pass`            | `""`               | MQTT password *(optional)*                                                                                                                                                                |
-| `mqtt_tls`             | `false`            | Enable TLS encryption for the MQTT connection *(automatically active on port `8883`)*                                                                                                     |
-| `mqtt_tls_insecure`    | `false`            | Skip TLS certificate and hostname verification *(not recommended – testing with self-signed certificates without a custom CA only)*                                                       |
-| `mqtt_ca_cert`         | `""`               | Absolute path to a custom CA certificate *(e.g. `/ssl/ca.crt`; empty = system CAs)*                                                                                                       |
-| `base_topic`           | `"kovarson_panda"` | Root MQTT topic for publishing states and receiving commands *(only `A-Z`, `a-z`, `0-9`, `_`, `-`, `/` allowed)*                                                                          |
-| `auto_refresh_minutes` | `5`                | Interval in minutes for automatically reading auxiliary temperatures *(`0` = disabled; first run 15 s after startup)*                                                                     |
-| `auto_read_params_on_start` | `true`        | Traverses the boiler menu once ~35 s after startup to read all parameters *(when on the main screen with no active alarm)*                                                                |
-| `auto_time_sync_threshold_minutes` | `2`   | Clock drift threshold in minutes for automatic time sync with exact `:00` commit and *Waiting for :00* status *(`0` = disabled, manual button only; max once per 6 h)* |
-| `panel_address`        | `2`                | Virtual panel address on the RS485 bus *(`1`–`3`; must not collide with a physical panel)*                                                                                                |
-| `strict_crc`           | `true`             | Strict CRC-8 validation for incoming RS485 frames *(set to `false` only if another firmware revision uses a different CRC)*                                                               |
-| `allow_raw_buttons`    | `false`            | Expose all 6 raw physical panel buttons (`enter`, arrows, `zap_vyp`, …); default `false` keeps safe readout macros and the `climate` entity                                               |
-| `allow_parameter_write` | `false`           | Enable `Tzad` target temperature on `climate` (`35–90 °C`, smart offset handling in `D/N`, `EKO`, `KAL`), `11` `number` entities, and `2` `select` entities (`OFF / °C`) with LCD verification *(blocked during alarms)* |
-| `allow_service_write`  | `false`            | Enable writing 15 service menu items (`9` `number`, `5` `select` with `OFF / 20–80 °C`, `1` `switch` `priorita_tuv_nastaveni`); `teplota_podavace_alarm`, `maximalni_teplota`, and `servis_jazyk` always remain read-only |
-| `allow_manual_control` | `false`            | Expose 5 entities for **manual control** (`rucni_ovladani`, `rucni_podavac`, `rucni_ventilator`, `rucni_cerpadlo`, `rucni_otacky_ventilatoru`) with `availability` interlocks and alarm blocking |
-| `enable_water_heater`  | `false`            | Enable optional native `water_heater` entity for the DHW sensor and pump *(keep `false` if the DHW input is repurposed, e.g. radiator water)*                                            |
-| `tuv_sensor_name`      | `""`               | Optional custom display name for `teplota_tuv` *(e.g. `Radiator temperature`; empty = default localized name, `unique_id` unchanged)*                                                     |
-| `enable_web_ui`        | `true`             | Enable the built-in Home Assistant **Ingress** web UI – photorealistic live front panel with a `CARD` link to download the photorealistic Lovelace card                                |
-| `language`             | `"auto"`           | Entity name language: `auto` *(detects Home Assistant's language; 10 languages supported: `cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`, others → `en`)* or manual selection |
-| `debug`                | `false`            | Verbose menu page traversal logging in the add-on log                                                                                                                                     |
+| Option                             | Default            | Description                                                                                                                                      |
+|------------------------------------|--------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
+| `serial_port`                      | `"/dev/ttyUSB0"`   | Serial port of the USB–RS485 converter (prefer a `/dev/serial/by-id/...` path).                                                                  |
+| `serial_url`                       | `""`               | Network RS485 bridge URL (`socket://host:port` or `rfc2217://host:port`). Overrides `serial_port` when set.                                      |
+| `baud_rate`                        | `57600`            | RS485 baud rate (`1200–115200`). Leave at `57600` for Kovarson Panda.                                                                            |
+| `mqtt_host`                        | `"core-mosquitto"` | MQTT broker host. Keep the default for HA's Mosquitto add-on to auto-fetch credentials from Supervisor.                                          |
+| `mqtt_port`                        | `1883`             | MQTT broker port. Port `8883` automatically enables TLS.                                                                                         |
+| `mqtt_user`                        | `""`               | MQTT username (optional with `core-mosquitto`).                                                                                                  |
+| `mqtt_pass`                        | `""`               | MQTT password (optional with `core-mosquitto`).                                                                                                  |
+| `mqtt_tls`                         | `false`            | Enable TLS for MQTT (enabled automatically on port `8883`).                                                                                      |
+| `mqtt_tls_insecure`                | `false`            | Skip TLS certificate and hostname verification. Only use for testing with a self-signed cert without a custom CA.                                |
+| `mqtt_ca_cert`                     | `""`               | Absolute path to a custom CA certificate (e.g. `/ssl/ca.crt`). Empty = system CAs.                                                               |
+| `base_topic`                       | `"kovarson_panda"` | Root MQTT topic for states and commands (`A-Z`, `a-z`, `0-9`, `_`, `-`, `/` only).                                                               |
+| `auto_refresh_minutes`             | `5`                | How often to fetch auxiliary temperatures in minutes (`0` = disabled; first run 15 s after startup).                                             |
+| `auto_read_params_on_start`        | `true`             | Walks the main menu once ~35 s after startup to load all boiler parameters (only when on the main screen with no alarm).                         |
+| `auto_time_sync_threshold_minutes` | `2`                | Clock drift threshold in minutes that triggers automatic time sync (`0` = manual button only; auto sync runs at most once every 6 h).            |
+| `panel_address`                    | `2`                | Virtual panel address on the RS485 bus (`1`–`3`). Must not match any physical remote panel.                                                      |
+| `strict_crc`                       | `true`             | Drops corrupted RS485 frames based on CRC-8. Only set to `false` if another controller firmware revision uses a different CRC.                   |
+| `allow_raw_buttons`                | `false`            | Exposes the 6 physical panel buttons (also required to click buttons on the virtual panel). Reading, macros, and `climate` work without it.      |
+| `allow_parameter_write`            | `false`            | Enables changing target temperature `Tzad` on `climate` (`35–90 °C`, accounting for offsets in `D/N`, `EKO`, and `KAL`) and writing all 13 main menu parameters. Blocked during alarms. |
+| `allow_service_write`              | `false`            | Enables writing 15 operational service menu items (`9` number, `5` select with `OFF`, and the DHW priority switch). Safety limits and language stay read-only. |
+| `allow_manual_control`             | `false`            | Exposes 5 entities for manual control of the feeder, fan (including speed %), and CH pump. Blocked during alarms.                                |
+| `enable_water_heater`              | `false`            | Registers a native `water_heater` entity for DHW. Leave off if you use the DHW sensor input for something else (like radiator temperature).      |
+| `tuv_sensor_name`                  | `""`               | Custom display name for `teplota_tuv` in HA (e.g. `Radiator temperature`) without changing its `unique_id`.                                      |
+| `enable_web_ui`                    | `true`             | Enables the virtual boiler panel in the Home Assistant sidebar (Ingress).                                                                        |
+| `language`                         | `"auto"`           | Entity language: `auto` follows Home Assistant (`cs`, `sk`, `en`, `pl`, `de`, `hu`, `ru`, `uk`, `it`, `fr`; others fall back to `en`), or pick manually. |
+| `debug`                            | `false`            | Extra logging of RS485 traffic and menu traversal in the add-on log.                                                                             |
 
 > [!IMPORTANT]
-> **How reading pages over RS485 works:** The controller only broadcasts **the content of the single page currently
-shown on the display** *(except the primary boiler temperature and status LEDs, which are sent continuously)*. To read
-auxiliary temperatures (`DHW`, `feeder`, `circulation`, `underfloor`) or menu parameters located on other pages, the
-add-on **physically navigates to those pages** and then returns to the home screen – this brief page switch is therefore
-**visible on all connected panels** (both the boiler panel and remote displays).
+> **How reading extra temperatures and menus works over RS485:**
+> Only the primary boiler temperature and status LEDs are sent continuously. Everything else is broadcast only for whichever screen is currently open on the display. To read DHW/feeder/circulation/underfloor temperatures or menu parameters, the add-on actually navigates to those screens and returns home — so that brief page flip is visible on all connected physical panels.
 >
-> To avoid interrupting manual operation, automatic temperature refresh (`auto_refresh_minutes`) only triggers when the
-> display is on the main screen; if someone is currently browsing the menu on a physical panel, the macro automatically
-> postpones by 60 seconds.
+> Automatic refreshes only run from the main screen when no alarm is active. If someone is using a physical panel, the add-on postpones the refresh by 60 seconds.
 
 ---
 
-## Entities Overview
+## Virtual Panel & Lovelace Card
+
+<p align="center">
+  <img alt="Kovarson Panda virtual front panel" src="docs/panel-preview.png" width="720" />
+</p>
+
+The virtual panel mirrors the physical PANDA front face: 4-line backlit LCD (switching backlight color for normal, edit, and alarm states), red 7-segment thermometer, all 8 status LEDs, and 6 buttons.
+
+You can use it in two places:
+- **Home Assistant sidebar (Ingress Web UI):** enabled by default (`enable_web_ui: true`), with light/dark background matching your HA theme.
+- **Any dashboard via the custom Lovelace card (`kovarson-panda-card.js`):** works in the HA mobile app and remotely via Nabu Casa, and discovers entities automatically across all 10 languages.
+
+### Adding the card to a dashboard
+
+1. Download `kovarson-panda-card.js` either from the add-on Web UI (hover the bottom-right corner and click **`CARD`**) or directly from the repository ([kovarson_panda/kovarson-panda-card.js](kovarson_panda/kovarson-panda-card.js)), and save it to `/config/www/kovarson-panda-card.js`.
+2. In Home Assistant go to **Settings → Dashboards → Resources → Add Resource**, set URL to `/local/kovarson-panda-card.js` and type to **JavaScript Module**.
+3. Add the card to a dashboard:
+
+```yaml
+type: custom:kovarson-panda-card
+```
+
+By default the panel is view-only. Enable `allow_raw_buttons: true` in the add-on configuration if you want the 6 buttons to be clickable. Optional YAML overrides (`disable_buttons: true`, custom entity IDs, etc.) are documented in [kovarson_panda/DOCS.md](kovarson_panda/DOCS.md).
+
+---
+
+## Automations (Blueprints)
+
+Two ready-to-import Home Assistant blueprints are included in the repository:
+
+- **[alarm_notification.yaml](blueprints/automation/alarm_notification.yaml)** – sends a mobile notification when a boiler alarm or sensor fault triggers (with alarm type, LCD text, and optional repeat interval).
+- **[equithermal_curve.yaml](blueprints/automation/equithermal_curve.yaml)** – adjusts the boiler target temperature (`Tzad`) from an outdoor temperature sensor using a 2-point curve (requires `allow_parameter_write: true`).
+
+---
+
+## Entities & Technical Details
 
 <details>
-<summary>Show full list of created entities (MQTT Auto-Discovery)</summary>
+<summary>Full list of created entities (MQTT Auto-Discovery)</summary>
 
-### Thermostat (`climate`)
+### Thermostat & Water Heater
 
-| Entity / Unique ID                    | Modes & actions                                   | Description                                                                                                                                 |
-|---------------------------------------|---------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------------------|
-| **Boiler** (`kovarson_panda_climate`) | `off` / `heat`, action `heating` / `idle` / `off` | Current boiler temperature, power on/off control, direct `preset_mode` switching (`Normal`, `Day / Night`, `Eco`, `Schedule`, `Room thermostat`), and when `allow_parameter_write: true`, target temperature `Tzad` (`35–90 °C`) with smart offset handling in `D/N`, `EKO`, and `KAL` |
-
-*(When `enable_water_heater: true` is set, an optional **`water_heater`** entity is also registered for the DHW sensor and pump using `teplota_vypnuti_cerpadla_tuv_num`.)*
+| Entity / Unique ID                      | Modes & actions                                   | Description                                                                                                                                            |
+|-----------------------------------------|---------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Boiler** (`kovarson_panda_climate`)   | `off` / `heat`, action `heating` / `idle` / `off` | Boiler temperature, power on/off, preset modes (`Normal`, `Day / Night`, `Eco`, `Schedule`, `Room thermostat`), and target temp `Tzad` (`35–90 °C`) when `allow_parameter_write: true`. |
+| **DHW** (`kovarson_panda_water_heater`) | `off` / `eco`                                     | Optional DHW entity when `enable_water_heater: true` (reads `teplota_tuv` and `teplota_vypnuti_cerpadla_tuv_num`; writable when `allow_parameter_write: true`). |
 
 ### Core Sensors & Temperatures
 
-| Key (`<base_topic>/<key>`) | Unit | Description                                                                                                   |
-|----------------------------|------|---------------------------------------------------------------------------------------------------------------|
-| `teplota_kotle`            | °C   | Boiler temperature *(updated continuously on all screens)*                                                    |
-| `zadana_teplota`           | °C   | Target boiler temperature                                                                                     |
-| `stav_kotle`               | —    | Text state from the main boiler screen                                                                        |
-| `rezim`                    | —    | Operating mode (`Normal`, `Day / Night`, `Eco`, `Schedule`, `Room thermostat`)                                |
-| `teplota_tuv`              | °C   | DHW temperature *(optional custom name via `tuv_sensor_name`; updated via macro / auto-refresh)*              |
-| `teplota_podavace`         | °C   | Feeder temperature *(macro / auto-refresh)*                                                                   |
-| `teplota_cirkulace`        | °C   | Circulation temperature *(macro / auto-refresh)*                                                              |
-| `teplota_podlahovky`       | °C   | Underfloor heating temperature *(macro / auto-refresh)*                                                       |
-| `alarm_typ`                | —    | Active alarm type parsed from LCD *(with JSON attributes on `<base_topic>/alarm_attributes`)*                 |
-| `lcd_displej`              | —    | Live 4-line LCD display preview *(JSON attributes `line_1..line_4`, `screen`, `is_main_screen`, `edit_mode`)* |
+| Key (`<base_topic>/<key>`) | Unit | Description                                                                          |
+|----------------------------|------|--------------------------------------------------------------------------------------|
+| `teplota_kotle`            | °C   | Current boiler temperature (updated continuously on all screens)                     |
+| `zadana_teplota`           | °C   | Target boiler temperature                                                            |
+| `stav_kotle`               | —    | Text state from the main screen                                                      |
+| `rezim`                    | —    | Active operating mode name                                                           |
+| `teplota_tuv`              | °C   | DHW temperature (customizable via `tuv_sensor_name`; fetched via macro / auto-refresh) |
+| `teplota_podavace`         | °C   | Feeder temperature (macro / auto-refresh)                                            |
+| `teplota_cirkulace`        | °C   | Circulation temperature (macro / auto-refresh)                                       |
+| `teplota_podlahovky`       | °C   | Underfloor heating temperature (macro / auto-refresh)                                |
+| `alarm_typ`                | —    | Active alarm type (with JSON attributes on `<base_topic>/alarm_attributes`)          |
+| `lcd_displej`              | —    | Live 4-line LCD snapshot (`line_1..line_4`, `screen`, `is_main_screen`, `edit_mode`) |
 
 ### Binary Sensors (States & Indicators)
 
-| Key (`<base_topic>/<key>`) | Device class | Description                                                                     |
-|----------------------------|--------------|---------------------------------------------------------------------------------|
-| `kotel_zapnuty`            | `power`      | Boiler powered on / off                                                         |
-| `cerpadlo`                 | `running`    | Circulation pump *(status byte bit `0x04`)*                                     |
-| `ventilator`               | `running`    | Fan *(status byte bit `0x02`)*                                                  |
-| `podavac`                  | `running`    | Fuel feeder *(status byte bit `0x01`)*                                          |
-| `cerpadlo_tuv`             | `running`    | DHW pump *(bit `0x08`, observed during midnight pump exercise `0:00`)*          |
-| `cerpadlo_podlahovky`      | `running`    | Underfloor heating pump *(bit `0x10`, observed during midnight exercise `0:00`)*|
-| `cerpadlo_cirkulace`       | `running`    | Secondary circulation pump *(bit `0x20`, observed during midnight exercise `0:00`)* |
-| `pokojovy_termostat`       | —            | Room thermostat *(status byte bit `0x40`, room target reached)*                 |
-| `alarm`                    | `problem`    | Active boiler alarm *(LCD text or HW LED `0x80`)*                               |
-| `alarm_dioda`              | `problem`    | Diagnostic HW `ALARM` indicator LED *(status byte bit `0x80`)*                  |
-| `porucha_cidla`            | `problem`    | Diagnostic temperature sensor fault indicator                                   |
-| `priorita_tuv`             | —            | Active DHW priority (`PRIOR. Ttuv`) indicator on the main screen                |
-| `priorita_tuv_nastaveni`   | —            | Diagnostic DHW priority setting from the service menu *(also a `switch` when `allow_service_write: true`)* |
+| Key (`<base_topic>/<key>`) | Device class | Description                                                                   |
+|----------------------------|--------------|-------------------------------------------------------------------------------|
+| `kotel_zapnuty`            | `power`      | Boiler powered on / off                                                       |
+| `cerpadlo`                 | `running`    | CH circulation pump (bit `0x04`)                                              |
+| `ventilator`               | `running`    | Fan (bit `0x02`)                                                              |
+| `podavac`                  | `running`    | Fuel feeder (bit `0x01`)                                                      |
+| `cerpadlo_tuv`             | `running`    | DHW pump (bit `0x08`, observed during midnight pump exercise at `0:00`)       |
+| `cerpadlo_podlahovky`      | `running`    | Underfloor heating pump (bit `0x10`, observed at `0:00`)                      |
+| `cerpadlo_cirkulace`       | `running`    | Secondary circulation pump (bit `0x20`, observed at `0:00`)                   |
+| `pokojovy_termostat`       | —            | Room thermostat target reached (bit `0x40`)                                   |
+| `alarm`                    | `problem`    | Active boiler alarm (LCD text or hardware LED `0x80`)                         |
+| `alarm_dioda`              | `problem`    | Diagnostic hardware `ALARM` LED (bit `0x80`)                                  |
+| `porucha_cidla`            | `problem`    | Diagnostic temperature sensor fault indicator                                 |
+| `priorita_tuv`             | —            | Active DHW priority (`PRIOR. Ttuv`) on the main screen                        |
+| `priorita_tuv_nastaveni`   | —            | DHW priority setting from the service menu (also a `switch` when `allow_service_write: true`) |
 
 ### Main Menu Parameters (13 items)
 
-*(Fetched automatically on startup when `auto_read_params_on_start: true`, on demand with **Read boiler parameters**, or passively while browsing the menu. When `allow_parameter_write: true`, `11` `number` entities — 3 duration/multiplier items map `0 = OFF` — and `2` `select` entities (`OFF / °C`) for the CH and DHW pumps are created.)*
+Loaded once after startup (`auto_read_params_on_start: true`), on demand via **Read boiler parameters**, or passively while browsing the menu. When `allow_parameter_write: true`, the add-on exposes `11` `number` entities (`0 = OFF` for optional durations/multiplier) and `2` `select` entities (`OFF / °C`) for the CH and DHW pumps.
 
-| Key (`<base_topic>/<key>`)     | Unit | Description                                        |
-|--------------------------------|------|----------------------------------------------------|
-| `pozadovana_teplota_kotle_ut`  | °C   | Target CH boiler temperature                       |
-| `teplota_vypnuti_regulatoru`   | °C   | Controller shutoff temperature                     |
-| `teplota_zapnuti_cerpadla_ut`  | °C   | CH pump start temperature                          |
-| `teplota_vypnuti_cerpadla_tuv` | —    | DHW pump shutoff temperature *(°C value or `OFF`)* |
-| `ekonomicka_korekce`           | °C   | Eco offset                                         |
-| `nocni_korekce`                | °C   | Night offset                                       |
-| `otacky_ventilatoru`           | %    | Fan speed                                          |
-| `otacky_ventilatoru_dozor`     | %    | Standby fan speed                                  |
-| `doba_prestavky_ventilatoru`   | min  | Fan pause duration                                 |
-| `doba_profouknuti_ventilatoru` | s    | Fan purge duration                                 |
-| `doba_podavani`                | s    | Feed duration                                      |
-| `doba_mezi_podavanim`          | s    | Feed pause duration *(converted to seconds)*       |
-| `nasobek_podavani`             | —    | Feed multiplier                                    |
+| Key (`<base_topic>/<key>`)     | Unit | Description                                   |
+|--------------------------------|------|-----------------------------------------------|
+| `pozadovana_teplota_kotle_ut`  | °C   | Target CH boiler temperature                  |
+| `teplota_vypnuti_regulatoru`   | °C   | Controller shutoff temperature                |
+| `teplota_zapnuti_cerpadla_ut`  | °C   | CH pump start temperature (`select` on write) |
+| `teplota_vypnuti_cerpadla_tuv` | —    | DHW pump shutoff temperature (`°C` or `OFF`)  |
+| `ekonomicka_korekce`           | °C   | Eco offset                                    |
+| `nocni_korekce`                | °C   | Night offset                                  |
+| `otacky_ventilatoru`           | %    | Fan speed                                     |
+| `otacky_ventilatoru_dozor`     | %    | Standby fan speed                             |
+| `doba_prestavky_ventilatoru`   | min  | Fan pause duration                            |
+| `doba_profouknuti_ventilatoru` | s    | Fan purge duration                            |
+| `doba_podavani`                | s    | Feed duration                                 |
+| `doba_mezi_podavanim`          | s    | Feed pause duration (converted to seconds)    |
+| `nasobek_podavani`             | —    | Feed multiplier                               |
 
 ### Service Menu Parameters (18 items)
 
-*(Read exclusively via the manual **Read service parameters** button or passively while browsing. Setting `allow_service_write: true` enables writing 15 items: `9` `number`, `5` `select` with `OFF / 20–80 °C`, and `1` `switch`; safety limits and language 🔒 always remain read-only.)*
+Read only via the manual **Read service parameters** button or passively while browsing (never run automatically on startup). With `allow_service_write: true`, 15 items become writable (`9` `number`, `5` `select`, and `1` `switch`); safety limits and language always remain read-only.
 
-| Key (`<base_topic>/<key>`)             | Write type (`allow_service_write`) | Description                                 |
-|----------------------------------------|:----------------------------------:|---------------------------------------------|
-| `servis_jazyk`                         | 🔒 read-only                       | Boiler language                             |
-| `teplota_zapnuti_cerpadla_tuv`         | `select` (`OFF / 20–80 °C`)        | DHW pump start temperature                  |
-| `teplota_zapnuti_cerpadla_podlahovky`  | `select` (`OFF / 20–80 °C`)        | Underfloor pump start temperature           |
-| `teplota_zapnuti_cerpadla_cirkulace`   | `select` (`OFF / 20–80 °C`)        | Circulation pump start temperature          |
-| `teplota_vypnuti_cerpadla_podlahovky`  | `select` (`OFF / 20–80 °C`)        | Underfloor pump shutoff temperature         |
-| `teplota_vypnuti_cerpadla_cirkulace`   | `select` (`OFF / 20–80 °C`)        | Circulation pump shutoff temperature        |
-| `doba_uhasinani`                       | `number` (`0 = OFF`, `1–24 h`)     | Extinguishing time                          |
-| `doba_topeni`                          | `number` (`0 = OFF`, `1–24 h`)     | Heating time                                |
-| `doba_presypavani_paliva`              | `number` (`0 = OFF`, `1–60 min`)   | Fuel transfer time                          |
-| `teplota_podavace_alarm`               | 🔒 read-only                       | Feeder temperature – alarm *(safety limit)* |
-| `priorita_tuv_nastaveni`               | `switch` (`YES / NO`)              | DHW priority *(setting)*                    |
-| `cas_vypnuti_cerpadla`                 | `number` (`0 = OFF`, `1–60 min`)   | Pump shutoff delay *(`TERM` mode)*          |
-| `cas_nedostatku_paliva`                | `number` (`0 = OFF`, `1–240 min`)  | Fuel shortage time                          |
-| `maximalni_vykon_ventilatoru`          | `number` (`1–100`)                 | Maximum fan power                           |
-| `minimalni_vykon_ventilatoru`          | `number` (`1–100`)                 | Minimum fan power                           |
-| `hystereze`                            | `number` (`1–15 °C`)               | Hysteresis                                  |
-| `maximalni_teplota`                    | 🔒 read-only                       | Maximum temperature *(safety limit)*        |
-| `minimalni_teplota`                    | `number` (`20–65 °C`)              | Minimum temperature                         |
+| Key (`<base_topic>/<key>`)            | Write (`allow_service_write`)    | Description                         |
+|---------------------------------------|:--------------------------------:|-------------------------------------|
+| `servis_jazyk`                        | 🔒 read-only                     | Boiler language                     |
+| `teplota_zapnuti_cerpadla_tuv`        | `select` (`OFF / 20–80 °C`)      | DHW pump start temperature          |
+| `teplota_zapnuti_cerpadla_podlahovky` | `select` (`OFF / 20–80 °C`)      | Underfloor pump start temperature   |
+| `teplota_zapnuti_cerpadla_cirkulace`  | `select` (`OFF / 20–80 °C`)      | Circulation pump start temperature  |
+| `teplota_vypnuti_cerpadla_podlahovky` | `select` (`OFF / 20–80 °C`)      | Underfloor pump shutoff temperature |
+| `teplota_vypnuti_cerpadla_cirkulace`  | `select` (`OFF / 20–80 °C`)      | Circulation pump shutoff temperature|
+| `doba_uhasinani`                      | `number` (`0 = OFF`, `1–24 h`)   | Extinguishing time                  |
+| `doba_topeni`                         | `number` (`0 = OFF`, `1–24 h`)   | Heating time                        |
+| `doba_presypavani_paliva`             | `number` (`0 = OFF`, `1–60 min`) | Fuel transfer time                  |
+| `teplota_podavace_alarm`              | 🔒 read-only                     | Feeder temperature – alarm          |
+| `priorita_tuv_nastaveni`              | `switch` (`YES / NO`)            | DHW priority (setting)              |
+| `cas_vypnuti_cerpadla`                | `number` (`0 = OFF`, `1–60 min`) | Pump shutoff delay (`TERM` mode)    |
+| `cas_nedostatku_paliva`               | `number` (`0 = OFF`, `1–240 min`)| Fuel shortage time                  |
+| `maximalni_vykon_ventilatoru`         | `number` (`1–100`)               | Maximum fan power                   |
+| `minimalni_vykon_ventilatoru`         | `number` (`1–100`)               | Minimum fan power                   |
+| `hystereze`                           | `number` (`1–15 °C`)             | Hysteresis                          |
+| `maximalni_teplota`                   | 🔒 read-only                     | Maximum temperature                 |
+| `minimalni_teplota`                   | `number` (`20–65 °C`)            | Minimum temperature                 |
 
 ### Manual Control (5 entities, `allow_manual_control: true`)
 
-| Key (`<base_topic>/<key>`) | Type / availability                                    | Description                                                                   |
-|----------------------------|--------------------------------------------------------|-------------------------------------------------------------------------------|
-| `rucni_ovladani`           | `switch` (`cmd/manual_mode`)                           | Enters green `Rucni ovladani` mode (`OK`) / exits safely via `OK`             |
-| `rucni_podavac`            | `switch` *(available when `rucni_ovladani = ON`)*      | Manual feeder (`zap_vyp`, bit `0x01`; bypasses `5 s` power cooldown)          |
-| `rucni_ventilator`         | `switch` *(available when `rucni_ovladani = ON`)*      | Manual fan (`zpet` / `BACK`, bit `0x02`)                                      |
-| `rucni_cerpadlo`           | `switch` *(available when `rucni_ovladani = ON`)*      | Manual CH pump (`zmena_rezimu`, bit `0x04`)                                   |
-| `rucni_otacky_ventilatoru` | `number` `10–100 %` *(available when `rucni_ventilator = ON`)* | Manual fan speed verified directly from the LCD display               |
+| Key (`<base_topic>/<key>`) | Type & availability                               | Description                                                              |
+|----------------------------|---------------------------------------------------|--------------------------------------------------------------------------|
+| `rucni_ovladani`           | `switch` (`cmd/manual_mode`)                      | Enters `Manual control` mode and exits safely via `OK`                   |
+| `rucni_podavac`            | `switch` (available when `rucni_ovladani = ON`)   | Manual feeder (`zap_vyp`, bit `0x01`, skips the 5 s power cooldown)      |
+| `rucni_ventilator`         | `switch` (available when `rucni_ovladani = ON`)   | Manual fan (`BACK`, bit `0x02`)                                          |
+| `rucni_cerpadlo`           | `switch` (available when `rucni_ovladani = ON`)   | Manual CH pump (`Mode`, bit `0x04`)                                      |
+| `rucni_otacky_ventilatoru` | `number` `10–100 %` (when `rucni_ventilator = ON`)| Manual fan speed verified directly from the LCD                          |
 
 ### Buttons, Macros & Diagnostics
 
-| Key / Action                              | Type           | Description                                                                              |
-|-------------------------------------------|----------------|------------------------------------------------------------------------------------------|
-| `nacist_teploty`                          | Button (macro) | **Read other temperatures** – briefly views auxiliary temperatures and returns home      |
-| `nacist_parametry`                        | Button (macro) | **Read boiler parameters** – steps down through the main menu and refreshes parameters   |
-| `nacist_servisni_parametry`               | Button (macro) | **Read service parameters** – manually scans the service menu *(with safe PIN guard)*    |
-| `synchronizovat_cas`                      | Button (macro) | **Sync boiler clock** – sets hours, minutes, and day accurately on the `:00` boundary    |
-| `sipka_nahoru` / `sipka_dolu`             | Button         | **Arrow up** / **Arrow down**                                                            |
-| `zpet` / `enter`                          | Button         | **Home (Back)** / **ENTER (Confirm)**                                                    |
-| `zmena_rezimu` / `zap_vyp`                | Button         | **Change mode (NOR/D/N/EKO)** / **Power (On/Off)**                                       |
-| `rezim_kod` / `cas_kotle` / `den_v_tydnu` | Diagnostic     | Raw mode code, boiler clock, and day of week                                             |
-| `verze_fw` / `status_bajt`                | Diagnostic     | Controller firmware version and hexadecimal status byte (`0x..`)                         |
-| `porucha_cidla_detail`                    | Diagnostic     | Identification of the specific faulty temperature sensor                                 |
-| `odchylka_casu_kotle`                     | Diagnostic     | Boiler clock drift compared to Home Assistant time (min)                                 |
-| `stav_operace`                            | Diagnostic     | Current operation state *(incl. Waiting for :00, Manual control, Reading service params)*|
-| `rs485_kvalita`                           | Diagnostic     | RS485 CRC-8 signal quality (%, 200-frame window, `tx_packets_sent`, `tx_stale_skips`)    |
+| Key / Action                              | Type                                | Description                                                                       |
+|-------------------------------------------|-------------------------------------|-----------------------------------------------------------------------------------|
+| `nacist_teploty`                          | Button (macro)                      | Reads auxiliary temperatures and returns to the main screen                       |
+| `nacist_parametry`                        | Button (macro)                      | Steps through the main menu to refresh all 13 parameters                          |
+| `nacist_servisni_parametry`               | Button (macro)                      | Manually scans the service menu (safely aborts if firmware asks for a PIN)        |
+| `synchronizovat_cas`                      | Button (macro)                      | Syncs hours, minutes, and day of week right on the `:00` mark                     |
+| `sipka_nahoru` / `sipka_dolu`             | Button (`allow_raw_buttons: true`)  | Arrow up / Arrow down                                                             |
+| `zpet` / `enter`                          | Button (`allow_raw_buttons: true`)  | Home (`BACK`) / `OK` (`ENTER`)                                                    |
+| `zmena_rezimu` / `zap_vyp`                | Button (`allow_raw_buttons: true`)  | Change mode / Power (On/Off)                                                      |
+| `rezim_kod` / `cas_kotle` / `den_v_tydnu` | Diagnostic                          | Raw mode code, boiler clock, and day of week                                      |
+| `verze_fw` / `status_bajt`                | Diagnostic                          | Controller firmware version and hexadecimal status byte (`0x..`)                  |
+| `porucha_cidla_detail`                    | Diagnostic                          | Identifies which specific temperature sensor has a fault                          |
+| `odchylka_casu_kotle`                     | Diagnostic                          | Boiler clock drift compared to Home Assistant time (min)                          |
+| `stav_operace`                            | Diagnostic                          | Current operation status (incl. waiting for `:00`, manual mode, and last result)  |
+| `rs485_kvalita`                           | Diagnostic                          | RS485 CRC-8 signal quality in % (200-frame rolling window, TX counters)           |
 
 </details>
 
 <details>
 <summary>RS485 protocol, MQTT topics &amp; troubleshooting</summary>
 
-- **RS485 frames & timing**: reads 19-byte frames (`0xAA … 0x00`, lines `0..5`) with strict CRC-8 enabled by default
-  (`strict_crc: true`, `strict_crc: false` fallback), detects green edit/manual mode via both `frame[3]` (`0xb0–0xb5`)
-  and `L3[0] == 0x01`, and automatically sets FTDI USB `latency_timer` to `1 ms` (single press + `2× btn_idle` release).
-  Menu pages are parsed only after two identical consecutive snapshots.
-- **MQTT topics**:
-    - Availability (LWT): `<base_topic>/availability` *(`online` / `offline`; switches to `offline` on shutdown or if no
-      valid RS485 frame arrives for 60 s)*
-    - Sensor states: `<base_topic>/<key>` *(published with `retain: true`, confirmed across 2 consecutive frames with
-      physical bounds checking)*
-    - Button & macro commands: `<base_topic>/cmd/<action>` *(retained commands are ignored; exact payload `PRESS`, or
-      `heat` / `off` for `climate_mode` required; raw panel buttons require `allow_raw_buttons: true`)*
-    - Auto-Discovery: `homeassistant/<domain>/kovarson_panda/<key>/config`
+- **RS485 frames:** The boiler sends 19-byte frames (`0xAA … 0x00`, lines `0..5`) at `57600 baud`. The add-on validates CRC-8 (`strict_crc: true`), detects green edit/manual mode, and transmits keypad frames in the slot matching `panel_address` (1× press + 2× release). Menu screens are only parsed after two identical consecutive snapshots.
+- **MQTT topics:**
+  - Availability (LWT): `<base_topic>/availability` (`online` / `offline`; switches to `offline` on shutdown or after 60 s without a valid RS485 frame).
+  - Sensor states: `<base_topic>/<key>` (`retain: true`, range-checked and confirmed across 2 consecutive frames).
+  - Commands: `<base_topic>/cmd/<action>` (retained commands are ignored; exact payloads required, such as `PRESS` for buttons or `heat` / `off` for `climate_mode`).
+  - Auto-Discovery: `homeassistant/<domain>/kovarson_panda/<key>/config`.
 
-| Issue                                | Solution                                                                                                                                         |
-|--------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Cannot open serial port**          | Verify the USB–RS485 adapter connection and `serial_port` path (*Settings → System → Hardware → All Hardware*).                                  |
-| **MQTT connection failed**           | Check `mqtt_host`, `mqtt_port`, `mqtt_user`, and `mqtt_pass`; use `core-mosquitto` and port `1883` for the built-in Mosquitto add-on.            |
-| **No data from the bus**             | Check `A+` / `B−` polarity on the RS485 converter and ensure `baud_rate` is `57600`.                                                             |
-| **Auxiliary temperatures are empty** | Wait 15 s after startup or press **Read other temperatures**; make sure the boiler display is on the main screen.                                |
-| **Boiler parameters are missing**    | Main menu parameters load automatically ~35 s after startup when `auto_read_params_on_start: true` (or via **Read boiler parameters**); service menu parameters load via **Read service parameters**. |
+| Problem                              | What to check                                                                                                                                   |
+|--------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Cannot open serial port**          | Check that the converter is plugged in and matches `serial_port` (**Settings → System → Hardware → All Hardware**).                             |
+| **MQTT connection failed**           | Verify `mqtt_host`, `mqtt_port`, `mqtt_user`, and `mqtt_pass`. Use `core-mosquitto` on port `1883` for the built-in Mosquitto add-on.           |
+| **No data arriving from the bus**    | Try swapping `A+` and `B−` on the RS485 converter and verify `baud_rate: 57600`.                                                                |
+| **Auxiliary temperatures are empty** | Wait 15 s after startup or press **Read other temperatures**. Make sure the boiler display is on the main screen.                               |
+| **Boiler parameters are missing**    | Main menu parameters load ~35 s after startup (`auto_read_params_on_start: true`) or via **Read boiler parameters**; service menu parameters only load via **Read service parameters**. |
 
 </details>
 
@@ -422,22 +367,15 @@ add-on **physically navigates to those pages** and then returns to the home scre
 
 ## Feature Coverage
 
-A detailed breakdown of what the add-on currently supports versus the full Kovarson PANDA controller manual is
-maintained in **[FEATURES.en.md](FEATURES.en.md)**.
+See **[FEATURES.en.md](FEATURES.en.md)** for a full comparison against the official Kovarson PANDA controller manual.
 
-| Area (per manual)                          | Status | Summary                                                                                                                                                    |
-|--------------------------------------------|:------:|------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Temperatures & core states**             |   ✅   | All 5 temperature sensors, `Tzad`, boiler state, operating mode, clock, day of week, and firmware version                                                  |
-| **Main menu parameters (13 items)**        |   ✅   | Readout (incl. startup auto-read) plus optional LCD-verified writes (`11 number + 2 select` with `OFF`, smart `Tzad` offset handling in `D/N`, `EKO`, `KAL`) |
-| **Service menu (18 items) & alarms**       |   ✅   | All alarms and sensor faults plus 18/18 service menu readout (`nacist_servisni_parametry`), optional write for 15/18, 3 safety/language items 🔒 read-only |
-| **Control, manual mode & operating modes** |   🟡   | All 6 buttons, `climate`, DHW priority (read & write), exact `:00` clock sync, and full **manual control** (Section 5.3); only weekly schedule `KAL` remains |
-| **Front-panel status LEDs (8 indicators)** |   ✅   | `0x01`, `0x02`, `0x04`, `0x40` verified on hardware; `0x08`, `0x10`, `0x20` observed during midnight exercise `0:00`; `0x80` awaiting live alarm capture   |
-| **Ingress Web UI, Lovelace card & RS485**  |   ✅   | Photorealistic front panel, photorealistic `kovarson-panda-card.js`, `serial_url`, default `strict_crc: true`, `1 ms` USB latency, and automation blueprints |
+All temperature sensors, alarms, status LEDs, main menu parameters (13/13 read & write), service menu parameters (18/18 read, 15/18 write; 3 safety/language items read-only), manual control, and clock sync are implemented. The main things left from the manual are the weekly schedule (`KAL`).
 
 ---
 
-## Project Info
+## About
 
-- Unofficial Home Assistant add-on for **Kovarson Panda** automatic boilers connected via the **RS485** bus.
-- **Maintainer**: Fejby ([@FejbyK](https://github.com/FejbyK))
-- **Repository**: [github.com/FejbyK/ha-kovarson-panda](https://github.com/FejbyK/ha-kovarson-panda)
+Unofficial Home Assistant add-on for **Kovarson Panda** boilers over **RS485**.
+
+- **Maintainer:** Fejby ([@FejbyK](https://github.com/FejbyK))
+- **Repository:** [github.com/FejbyK/ha-kovarson-panda](https://github.com/FejbyK/ha-kovarson-panda)

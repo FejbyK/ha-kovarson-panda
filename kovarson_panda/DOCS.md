@@ -1,113 +1,63 @@
-# Home Assistant Add-on: Kovarson Panda
+# Kovarson Panda
 
-RS485 → MQTT most pro kotel **Kovarson Panda** s automatickým objevováním entit (MQTT Auto-Discovery) a entitou
-`climate`.
-
----
-
-## Nastavení
-
-1. Připojte **USB–RS485 převodník** (ideálně galvanicky izolovaný) k datovým svorkám `INFO+` / `INFO−` kotle nebo
-   dálkového panelu (57600 baud). Alternativně lze použít síťový převodník RS485–ETH/Wi-Fi přes `serial_url`
-   (`socket://host:port` nebo `rfc2217://host:port`).
-2. V záložce **Konfigurace** vyberte sériový port (`serial_port`, ideálně `/dev/serial/by-id/...`) nebo vyplňte `serial_url`.
-3. Pro vestavěný doplněk **Mosquitto broker** ponechte `mqtt_host: "core-mosquitto"` a prázdné `mqtt_user` /
-   `mqtt_pass` – doplněk automaticky načte přihlašovací údaje ze služby Home Assistant Supervisor (`mqtt:want`). Pro
-   externí broker zadejte adresu, port, přihlašovací údaje a doporučujeme zapnout TLS (`mqtt_tls: true`).
-4. Spusťte doplněk – po zachycení platných rámců ze sběrnice RS485 přejde stav `<base_topic>/availability` na `online` a
-   entity v Home Assistantu budou dostupné. V postranním panelu HA se navíc otevře živý virtuální panel kotle (**Ingress Web UI**, `enable_web_ui: true`).
+Doplněk propojuje řídicí jednotku kotle **Kovarson Panda** přes sběrnici **RS485** s **MQTT** brokerem a vytváří entity v Home Assistantu pomocí MQTT Auto-Discovery.
 
 ---
 
-## Bezpečnostní doporučení
+## Základní nastavení
 
-Protože doplněk komunikuje přímo s řídicí jednotkou fyzického kotle na tuhá paliva, dodržujte prosím následující zásady:
-
-- **Přímá tlačítka panelu (`allow_raw_buttons`)**: Ve výchozím nastavení (`false`) jsou skryta a zakázána všechna 6
-  přímých tlačítek panelu (`sipka_nahoru`, `sipka_dolu`, `zpet`, `enter`, `zmena_rezimu`, `zap_vyp`), aby žádný klient
-  na MQTT brokeru nemohl nechtěně proklikat menu či servisní nastavení kotle. Běžné čtení teplot, parametrů a bezpečné
-  zapínání/vypínání kotle přes entitu `climate` funguje i při `allow_raw_buttons: false`. Volbu zapínejte pouze tehdy,
-  pokud vzdálenou emulaci klávesnice skutečně potřebujete.
-- **Zápis parametrů kotle z HA (`allow_parameter_write`)**: Ve výchozím nastavení (`false`) je zakázán. Po zapnutí
-  zpřístupní nastavení cílové teploty `Tzad` v entitě `climate` (`35–90 °C`), **`11` konfiguračních `number` entit**
-  (vč. zápisu `0 = VYP` u 3 časových/násobkových položek) a **`2` konfigurační `select` entity** s volbou `VYP / °C`
-  (`teplota_zapnuti_cerpadla_ut`, `teplota_vypnuti_cerpadla_tuv`). Každý krok zápisu je ověřován přímo z LCD displeje
-  (včetně bezpečnostní pojistky proti opuštění stránky parametru, návratu UI při odmítnutí a úplného zablokování zápisu
-  při aktivním alarmu kotle).
-- **Servisní menu (`nacist_servisni_parametry` a `allow_service_write`)**: Všech 18 položek podmenu *Servisní nastavení*
-  je vystaveno jako diagnostické entity (`17` senzorů + `1` binární senzor `priorita_tuv_nastaveni`) a načítá se
-  výhradně ručním tlačítkem **Načíst servisní parametry** (`nacist_servisni_parametry`, neběží samo po startu ani v
-  intervalu; pokud jiný firmware vyžaduje PIN, makro to bezpečně pozná a vrátí se domů). Volitelný zápis přes
-  samostatnou volbu **`allow_service_write`** (výchozí `false`) zpřístupní **`9` `number` entit** (5 z nich s `0 = VYP`),
-  **`5` `select` entit** s volbou `VYP / 20–80 °C` a **`1` `switch` entitu** (`priorita_tuv_nastaveni`) s LCD ověřením
-  každého kroku a blokací při alarmu. Bezpečnostní limity (**`Teplota podavače – alarm`**, **`Maximální teplota`**) a
-  **`Jazyk`** zůstávají vždy **pouze pro čtení**.
-  - *Čerpadla a okruhy:* `teplota_zapnuti_cerpadla_tuv`, `teplota_zapnuti_cerpadla_podlahovky`,
-    `teplota_zapnuti_cerpadla_cirkulace`, `teplota_vypnuti_cerpadla_podlahovky`, `teplota_vypnuti_cerpadla_cirkulace`,
-    `cas_vypnuti_cerpadla`, `priorita_tuv_nastaveni`.
-  - *Spalování a regulace:* `hystereze`, `maximalni_vykon_ventilatoru`, `minimalni_vykon_ventilatoru`,
-    `minimalni_teplota`, `doba_topeni`, `doba_uhasinani`, `doba_presypavani_paliva`, `cas_nedostatku_paliva`.
-  - *Pouze pro čtení:* `teplota_podavace_alarm`, `maximalni_teplota`, `servis_jazyk`.
-- **Ruční ovládání (`allow_manual_control`)**: Ve výchozím nastavení (`false`) je zakázáno a skryto. Po zapnutí
-  zpřístupní `switch` **Ruční ovládání** (`rucni_ovladani`), 3 podmíněné přepínače (**Ruční podavač** `zap_vyp`,
-  **Ruční ventilátor** `BACK`, **Ruční čerpadlo ÚT** `Režim`) a `number` **Ruční otáčky ventilátoru** (`10–100 %`,
-  dostupné jen při běžícím ventilátoru v ručním režimu). Aktivace i zapínání výstupů je blokováno při alarmu kotle,
-  během aktivního ručního režimu jsou pozastavena všechna automatická makra i běžné navigační příkazy a ukončení vždy
-  probíhá bezpečně přes `OK` (nikdy neposílá `BACK` v aktivním zeleném režimu).
-- **Entita bojleru TUV (`enable_water_heater`) a vlastní název čidla (`tuv_sensor_name`)**: Volba `enable_water_heater`
-  je ve výchozím nastavení vypnutá (`false`), aby nepřidávala nežádoucí entitu uživatelům, kteří vstup TUV používají
-  jinak (např. na měření teploty vody v radiátorech). V `tuv_sensor_name` lze navíc zadat vlastní zobrazovaný název
-  entity `teplota_tuv` bez změny jejího `unique_id`.
-- **Webové rozhraní (Home Assistant Ingress, `enable_web_ui`)**: Výchozí `true`. Vykresluje fotorealistický živý čelní
-  panel jednotky Kovarson Panda (podsvícený 4řádkový LCD s barvami normální/edit/alarm, červený 7segmentový teploměr
-  `°C`, 6 modrých + 2 červené stavové LED s ikonami a 6 klikacích tlačítek vč. ikon ručního ovládání), automaticky se
-  přizpůsobuje světlému/tmavému motivu HA, nabízí odkaz **`CARD`** (`/api/card.js`) ke stažení fotorealistické Lovelace
-  karty a stavový endpoint `/api/snapshot`. Server při běhu pod
-  HA Supervisor přijímá spojení pouze z Ingress proxy (`172.30.32.2` / `localhost`).
-- **Adresa virtuálního panelu (`panel_address`) a kontrola CRC-8 (`strict_crc`)**: Výchozí adresa `2` emuluje 3.
-  panel na sběrnici RS485; pokud ji už obsazuje fyzický panel, změňte `panel_address` na `1` nebo `3`. Volba
-  `strict_crc: true` (výchozí) zahazuje poškozené příchozí rámce RS485 podle ověřeného CRC-8 a při 50 po sobě jdoucích
-  chybách vypíše varování do logu; `strict_crc: false` zůstává jako záloha pro případ jiné revize firmware s odlišným CRC.
-- **Synchronizace času kotle (`auto_time_sync_threshold_minutes`)**: Senzor `odchylka_casu_kotle` porovnává čas kotle
-  s lokálním časovým pásmem Home Assistantu. Při odchylce větší nebo rovné nastavenému prahu (výchozí `2` min,
-  `0` = vypnuto) provede doplněk šetrnou automatickou synchronizaci s uložením přesně na hranici `:00` (potvrzení po
-  65 s, stav **Čekání na :00** / `waiting_time_sync`, cooldown 6 hodin, deduplikace opakovaných kliknutí). Kdykoliv lze
-  také použít tlačítko `synchronizovat_cas` (*Synchronizovat čas kotle*).
-- **Izolace MQTT přístupu (ACL)**: Vytvořte pro doplněk vyhrazeného MQTT uživatele a v konfiguraci Mosquitto omezte
-  ostatním IoT zařízením oprávnění zapisovat do příkazového topicu `<base_topic>/cmd/#`.
-- **Šifrované MQTT (TLS)**: Při připojení k brokeru mimo lokální `core-mosquitto` vždy zapněte `mqtt_tls: true` (nebo
-  port `8883`) s ověřením certifikátu (`mqtt_tls_insecure: false`). Pro vlastní CA vložte certifikát do `/ssl/` a
-  zadejte cestu do `mqtt_ca_cert` (např. `/ssl/ca.crt`).
-- **Oprávnění doplňku (`homeassistant_api: true`)**: Doplněk toto oprávnění využívá výhradně jednorázově při startu k
-  automatickému zjištění jazyka Home Assistantu (`language: auto`) a případnému načtení vestavěné MQTT služby.
-  Bezprostředně po startu doplněk odstraní `SUPERVISOR_TOKEN` z prostředí procesu a trvale sníží svá oprávnění na
-  neprivilegovaného uživatele `appuser`.
-- **Ochrana proti retainovaným příkazům a rušení**: Doplněk ignoruje retainované zprávy na `<base_topic>/cmd/+`,
-  vyžaduje přesný payload (`PRESS`, resp. `heat`/`off`), aplikuje `5 s` ochrannou prodlevu vypínače (mimo aktivní ruční
-  režim, aby šel podavač okamžitě zastavit) a publikuje hodnoty z RS485 až po shodném potvrzení ve dvou po sobě
-  jdoucích rámcích a kontrole fyzikálních mezí.
-- **Dostupnost (LWT)**: Pokud doplněk spadne, odpojí se převodník nebo po dobu 60 s nepřijde žádný platný rámec z kotle,
-  přepne se `<base_topic>/availability` na `offline`, takže v Home Assistantu nezůstanou zastaralé teploty prezentovány
-  jako aktuální.
+1. Připojte **USB–RS485 převodník** (ideálně galvanicky izolovaný) na datové svorky `INFO+` a `INFO−` kotle nebo dálkového panelu (`57600 baud`). Při použití síťového převodníku RS485–ETH/Wi-Fi vyplňte místo sériového portu volbu `serial_url` (`socket://host:port` nebo `rfc2217://host:port`).
+2. V záložce **Konfigurace** vyberte `serial_port` (nejlépe stabilní cestu `/dev/serial/by-id/...`) nebo vyplňte `serial_url`.
+3. Pokud používáte vestavěný **Mosquitto broker**, nechte `mqtt_host: "core-mosquitto"` a prázdné `mqtt_user` / `mqtt_pass` – doplněk si přihlašovací údaje načte sám přes Supervisor (`mqtt:want`). U externího brokeru zadejte adresu, port, přihlašovací údaje a zapněte TLS (`mqtt_tls: true`).
+4. Spusťte doplněk. Jakmile dorazí platné rámce z RS485, přejde `<base_topic>/availability` na `online` a v Home Assistantu se objeví entity i živý panel v postranním menu (`enable_web_ui: true`).
 
 ---
 
-## Virtuální panel kotle v Home Assistantu (Lovelace karta)
+## Ovládání a zápis do kotle
 
-Karta `kovarson-panda-card.js` vykresluje stejný živý fotorealistický čelní panel jako Ingress Web UI (4řádkový LCD
-displej s podsvícením podle režimu/alarmu, 7segmentový LED teploměr `°C`, 6 modrých a 2 červené kontrolky a 6 klikacích
-tlačítek), funguje i v mobilní aplikaci a vzdáleně přes Nabu Casa a entity si automaticky najde ve všech 10 jazycích.
+Všechny volby, které umožňují zapisovat parametry nebo posílat surové stisky tlačítek, jsou ve výchozím nastavení vypnuté (`false`). Základní čtení teplot, parametrů a bezpečné zapínání/vypínání kotle přes entitu `climate` funguje bez nich.
 
-1. Stáhněte soubor `kovarson-panda-card.js` z webového rozhraní doplňku (najetím do pravého dolního rohu → **`CARD`**,
-   nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do `/config/www/kovarson-panda-card.js`.
-2. V Home Assistantu přejděte do **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL
-   `/local/kovarson-panda-card.js` a typ **JavaScript modul**.
-3. Na libovolném dashboardu přidejte kartu **Kovarson Panda** (nebo v YAML):
+- **Přímá tlačítka panelu (`allow_raw_buttons`):** Zpřístupní všech 6 fyzických tlačítek (`sipka_nahoru`, `sipka_dolu`, `zpet`, `enter`, `zmena_rezimu`, `zap_vyp`) a odemkne klikání na virtuálním panelu. Zapínejte jen tehdy, když vzdálenou emulaci klávesnice skutečně potřebujete.
+- **Zápis hlavního menu (`allow_parameter_write`):** Povolí měnit cílovou teplotu `Tzad` v entitě `climate` (`35–90 °C`) a přidá `11` entit `number` (u 3 časových/násobkových položek platí `0 = VYP`) + `2` entity `select` (`VYP / °C`) pro čerpadla ÚT a TUV. Každý krok zápisu doplněk ověřuje na LCD, hlídá opuštění stránky a při aktivním alarmu zápis úplně blokuje.
+- **Servisní menu (`nacist_servisni_parametry` a `allow_service_write`):** Všech 18 položek podmenu *Servisní nastavení* se vystavuje jako diagnostické entity a načítá se pouze ručně tlačítkem **Načíst servisní parametry** (neběží samo po startu; pokud jiný firmware chce PIN, makro se přeruší a vrátí domů). Zapnutí `allow_service_write` povolí měnit 15 provozních položek (`9` `number`, `5` `select` s `VYP / 20–80 °C` a `1` `switch` `priorita_tuv_nastaveni`):
+  - *Čerpadla a okruhy:* `teplota_zapnuti_cerpadla_tuv`, `teplota_zapnuti_cerpadla_podlahovky`, `teplota_zapnuti_cerpadla_cirkulace`, `teplota_vypnuti_cerpadla_podlahovky`, `teplota_vypnuti_cerpadla_cirkulace`, `cas_vypnuti_cerpadla`, `priorita_tuv_nastaveni`.
+  - *Spalování a regulace:* `hystereze`, `maximalni_vykon_ventilatoru`, `minimalni_vykon_ventilatoru`, `minimalni_teplota`, `doba_topeni`, `doba_uhasinani`, `doba_presypavani_paliva`, `cas_nedostatku_paliva`.
+  - *Vždy jen pro čtení:* `teplota_podavace_alarm`, `maximalni_teplota`, `servis_jazyk`.
+- **Ruční ovládání (`allow_manual_control`):** Přidá přepínač `rucni_ovladani`, 3 podmíněné přepínače (**Ruční podavač** `zap_vyp`, **Ruční ventilátor** `BACK`, **Ruční čerpadlo ÚT** `Režim`) a `number` **Ruční otáčky ventilátoru** (`10–100 %`, dostupné jen při běžícím ventilátoru v ručním režimu). Při alarmu je zapínání blokováno, během ručního režimu stojí všechna automatická makra a režim se vždy ukončuje přes `OK` (nikdy neposílá `BACK`, které přepíná ventilátor).
+
+---
+
+## Další možnosti konfigurace
+
+- **Adresa virtuálního panelu (`panel_address`) a CRC-8 (`strict_crc`):** Výchozí adresa `2` emuluje 3. panel na sběrnici; pokud ji už používá fyzický dálkový panel, přepněte na `1` nebo `3`. Volba `strict_crc: true` zahazuje poškozené příchozí rámce (při 50 chybách v řadě vypíše do logu upozornění). Vypínejte ji jen tehdy, pokud jiná revize firmware používá jiné CRC.
+- **Synchronizace hodin (`auto_time_sync_threshold_minutes`):** Senzor `odchylka_casu_kotle` porovnává hodiny kotle s časovým pásmem Home Assistantu. Když odchylka dosáhne nastaveného prahu (výchozí `2` min, `0` = vypnuto) a drží se aspoň 65 s, doplněk seřídí hodiny přesně na hranici `:00` (cooldown 6 h). Ručně lze čas seřídit kdykoliv tlačítkem `synchronizovat_cas`.
+- **Bojler TUV (`enable_water_heater` a `tuv_sensor_name`):** Nativní entita `water_heater` je ve výchozím nastavení vypnutá, aby nepřekážela uživatelům, kteří vstup TUV využívají jinak (např. pro teplotu vody do radiátorů). V `tuv_sensor_name` si navíc můžete přejmenovat senzor `teplota_tuv` beze změny `unique_id`.
+
+---
+
+## Virtuální panel a Lovelace karta
+
+Vestavěné webové rozhraní (**Ingress**, `enable_web_ui: true`) vykresluje živý čelní panel jednotky PANDA (4řádkový LCD s barvami podle režimu/editace/alarmu, 7segmentový teploměr, 8 kontrolek a 6 tlačítek) a přizpůsobuje pozadí světlému nebo tmavému motivu HA. Po najetí do pravého dolního rohu se objeví odkazy **`CARD`** (`/api/card.js`) ke stažení Lovelace karty a **`JSON`** (`/api/diagnostics`) pro export diagnostiky; aktuální stav vrací také `/api/state`. Pod HA Supervisor přijímá server spojení pouze z Ingress proxy (`172.30.32.2` / `localhost`).
+
+### Přidání karty na dashboard
+
+Karta `kovarson-panda-card.js` zobrazuje stejný panel na libovolném dashboardu (funguje i v mobilní aplikaci a přes Nabu Casa) a entity si najde sama ve všech 10 jazycích.
+
+1. Stáhněte `kovarson-panda-card.js` přes odkaz **`CARD`** ve webovém rozhraní doplňku (nebo přímo z repozitáře `kovarson_panda/kovarson-panda-card.js`) a uložte jej do `/config/www/kovarson-panda-card.js`.
+2. V Home Assistantu otevřete **Nastavení → Ovládací panely → Zdroje → Přidat zdroj**, zadejte URL `/local/kovarson-panda-card.js` a typ **JavaScript modul**.
+3. Přidejte kartu na dashboard:
 
 ```yaml
 type: custom:kovarson-panda-card
 ```
 
-Pro ovládání přes 6 fyzických tlačítek zapněte v konfiguraci doplňku `allow_raw_buttons: true`. Volitelně lze zadat
-`entity_prefix`, `disable_buttons: true` nebo konkrétní `lcd_entity`, `temperature_entity`, `status_entity`,
-`alarm_entity`, `climate_entity` a `buttons`.
+Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`. Volitelně můžete v YAML karty nastavit `entity_prefix`, `disable_buttons: true` nebo konkrétní entity `lcd_entity`, `temperature_entity`, `status_entity`, `alarm_entity`, `climate_entity` a `buttons`.
+
+---
+
+## Zabezpečení a spolehlivost
+
+- **MQTT ACL a TLS:** Vyplatí se vytvořit vyhrazeného MQTT uživatele a v Mosquitto omezit ostatním zařízením zápis do `<base_topic>/cmd/#`. Při připojení k brokeru mimo lokální `core-mosquitto` zapněte `mqtt_tls: true` (případně port `8883`) a nechte ověřování certifikátu zapnuté (`mqtt_tls_insecure: false`). Vlastní CA certifikát dejte do `/ssl/` a cestu uveďte v `mqtt_ca_cert`.
+- **Oprávnění doplňku (`homeassistant_api: true`):** Používá se jednorázově při startu pro zjištění jazyka HA (`language: auto`) a případné načtení MQTT služby ze Supervisoru. Hned po startu doplněk smaže `SUPERVISOR_TOKEN` z prostředí a shodí oprávnění na neprivilegovaného uživatele `appuser`.
+- **Ochrana proti chybným příkazům a rušení:** Retainované zprávy v `<base_topic>/cmd/+` se ignorují, příkazy vyžadují přesný payload (`PRESS`, `heat`/`off`), vypínač má `5 s` ochrannou prodlevu (mimo ruční režim, aby šel podavač hned zastavit) a hodnoty z RS485 se publikují až po shodě dvou po sobě jdoucích rámců a kontrole fyzikálních mezí.
+- **Dostupnost (LWT):** Při pádu doplňku, odpojení převodníku nebo výpadku RS485 delším než 60 s přejde `<base_topic>/availability` na `offline`, takže v HA nezůstanou staré teploty tvářící se jako aktuální.
