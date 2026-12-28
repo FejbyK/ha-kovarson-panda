@@ -15,7 +15,7 @@
 
 ---
 
-**Legend:** ✅ Fully covered &nbsp;|&nbsp; 🟡 Partially covered &nbsp;|&nbsp; ❌ Not yet covered
+**Legend:** ✅ Fully covered &nbsp;|&nbsp; 🟡 Partially covered &nbsp;|&nbsp; ❌ Not yet covered &nbsp;|&nbsp; 🔒 Intentionally disabled / read-only (safety)
 
 ---
 
@@ -65,7 +65,7 @@
 | Weekly schedule (`KAL`, Section 9.2)                               |   ❌   | —                                                                        | Reading or editing the 24-hour × 7-day schedule (offsets + DHW/C/P pumps) is not covered      |
 | Setting boiler clock & date from HA (Section 5.7)                  |   ✅   | `odchylka_casu_kotle`, `synchronizovat_cas` button                       | Manual and auto sync with exact `:00` commit, **Waiting for :00** (`waiting_time_sync`) status, circular hour+minute lead & click dedup |
 | DHW priority (`PRIOR. Ttuv`, Section 6.2.1)                        |   ✅   | `priorita_tuv` + `priorita_tuv_nastaveni` (`switch`)                     | Live LCD indication plus read/write setting in the service menu (`allow_service_write: true`) |
-| Factory reset (Section 10.1)                                       |   ❌   | —                                                                        | Intentionally omitted as a dedicated button to avoid accidental resets                        |
+| Factory reset (Section 10.1)                                       |   🔒   | —                                                                        | Intentionally omitted as a dedicated button to avoid accidental resets                        |
 
 ---
 

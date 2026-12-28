@@ -15,7 +15,7 @@
 
 ---
 
-**Legenda:** ✅ Plně pokryto &nbsp;|&nbsp; 🟡 Částečně pokryto &nbsp;|&nbsp; ❌ Zatím nepokryto
+**Legenda:** ✅ Plně pokryto &nbsp;|&nbsp; 🟡 Částečně pokryto &nbsp;|&nbsp; ❌ Zatím nepokryto &nbsp;|&nbsp; 🔒 Záměrně zakázáno / pouze pro čtení (bezpečnost)
 
 ---
 
@@ -65,7 +65,7 @@
 | Nastavení týdenního kalendáře (`KAL`, kap. 9.2)                      |  ❌  | —                                                                        | Čtení ani úprava 24hodinového programu na 7 dní (korekce + čerpadla TUV/C/P) není pokryta                                |
 | Nastavení hodin a data kotle z HA (kap. 5.7)                         |  ✅  | `odchylka_casu_kotle`, tlačítko `synchronizovat_cas`                     | Ruční i auto sync s přesným uložením na `:00`, stav **Čekání na :00** (`waiting_time_sync`), kruhový odhad předstihu i deduplikace kliknutí |
 | Priorita TUV (`PRIOR. Ttuv`, kap. 6.2.1)                             |  ✅  | `priorita_tuv` + `priorita_tuv_nastaveni` (`switch`)                     | Živá indikace aktivní priority TUV na displeji i čtení/zápis nastavení v servisním menu (`allow_service_write: true`)    |
-| Obnovení výrobního nastavení (kap. 10.1)                             |  ❌  | —                                                                        | Záměrně bez samostatného tlačítka kvůli riziku nechtěného resetu                                                         |
+| Obnovení výrobního nastavení (kap. 10.1)                             |  🔒  | —                                                                        | Záměrně bez samostatného tlačítka kvůli riziku nechtěného resetu                                                         |
 
 ---
 
