@@ -12,6 +12,7 @@ class PresetModeController:
     MAX_UNIQUE_MODES = 6
     MAX_HOME_RETRIES = 3
     MAX_STALL_RETRIES = 2
+    PRESS_COUNT = 1
     RELEASE_COUNT = 2
     RELEASE_COOLDOWN_S = 0.4
     HOME_WAIT_S = 0.6
@@ -137,7 +138,7 @@ class PresetModeController:
     def next_tx_action(self, now: float) -> tuple[str, bool] | None:
         if self.state == "SEND_HOME":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "RELEASE_HOME"
             return ("zpet", True)
@@ -150,7 +151,7 @@ class PresetModeController:
             return ("idle", False)
         if self.state == "SEND_MODE":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "RELEASE_MODE"
             return ("zmena_rezimu", True)
@@ -175,6 +176,7 @@ class ParameterWriteController:
     MAX_EDIT_STEPS = 220
     MAX_UNCHANGED_STEPS = 2
     MAX_REVERSALS = 1
+    PRESS_COUNT = 1
     RELEASE_COUNT = 2
 
     HOME_WAIT_S = 0.6
@@ -398,6 +400,7 @@ class ParameterWriteController:
         is_main_screen: bool,
         stable_snapshot: tuple[str, str, str, str] | None,
         tr: dict,
+        edit_mode: bool = False,
     ) -> str | None:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
@@ -417,6 +420,12 @@ class ParameterWriteController:
                 return "aborted"
 
         elif self.state == "SERVICE_FIND_WAIT":
+            if edit_mode:
+                self.last_message = (
+                    f"neočekávaný editační režim při hledání {self.param_key}, bezpečně ruším."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_find_snap
@@ -455,7 +464,7 @@ class ParameterWriteController:
                 self.reset()
                 return "aborted"
 
-            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
+            if self.find_same_count >= 3 or self.find_steps >= self.MAX_FIND_STEPS:
                 self.last_message = (
                     f"stránka servisního menu nebyla nalezena ({self.find_steps} stránek)."
                 )
@@ -470,6 +479,12 @@ class ParameterWriteController:
             return None
 
         elif self.state == "SERVICE_ENTER_WAIT":
+            if edit_mode:
+                self.last_message = (
+                    f"neočekávaný editační režim při vstupu do servisního menu pro zápis {self.param_key}, bezpečně ruším."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._service_entry_snap
@@ -522,6 +537,12 @@ class ParameterWriteController:
             return None
 
         elif self.state == "FIND_WAIT_PAGE":
+            if edit_mode:
+                self.last_message = (
+                    f"neočekávaný editační režim při hledání {self.param_key}, bezpečně ruším."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_find_snap
@@ -606,7 +627,7 @@ class ParameterWriteController:
                 self.reset()
                 return "aborted"
 
-            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
+            if self.find_same_count >= 3 or self.find_steps >= self.MAX_FIND_STEPS:
                 self.last_message = (
                     f"parametr {self.param_key} nebyl v menu nalezen ({self.find_steps} stránek)."
                 )
@@ -740,7 +761,7 @@ class ParameterWriteController:
     def next_tx_action(self, now: float) -> tuple[str, bool] | None:
         if self.state == "HOME_START_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "HOME_START_RELEASE"
             return ("zpet", True)
@@ -753,7 +774,7 @@ class ParameterWriteController:
 
         if self.state == "SERVICE_FIND_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "SERVICE_FIND_RELEASE"
             return ("sipka_dolu", True)
@@ -767,7 +788,7 @@ class ParameterWriteController:
 
         if self.state == "SERVICE_ENTER_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "SERVICE_ENTER_RELEASE"
             return ("enter", True)
@@ -781,7 +802,7 @@ class ParameterWriteController:
 
         if self.state == "FIND_SEND_DOWN":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIND_RELEASE_DOWN"
             return (self._find_btn, True)
@@ -795,7 +816,7 @@ class ParameterWriteController:
 
         if self.state == "EDIT_SEND_ENTER":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "EDIT_RELEASE_ENTER"
             return ("enter", True)
@@ -808,7 +829,7 @@ class ParameterWriteController:
 
         if self.state == "EDIT_SEND_STEP":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "EDIT_RELEASE_STEP"
             return (self._step_dir, True)
@@ -823,7 +844,7 @@ class ParameterWriteController:
 
         if self.state == "EDIT_SEND_SAVE":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "EDIT_RELEASE_SAVE"
             return ("enter", True)
@@ -836,7 +857,7 @@ class ParameterWriteController:
 
         if self.state == "RETURN_SEND_HOME":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "RETURN_RELEASE_HOME"
             return ("zpet", True)
@@ -859,6 +880,8 @@ class TimeSyncController:
     MAX_FIND_STEPS = 30
     MAX_FIELD_STEPS = 35
     MAX_UNCHANGED_STEPS = 2
+    MAX_REVERSALS = 1
+    PRESS_COUNT = 1
     RELEASE_COUNT = 2
 
     HOME_WAIT_S = 0.6
@@ -883,9 +906,11 @@ class TimeSyncController:
         self._last_find_snap: tuple[str, str, str, str] | None = None
         self._submenu_enter_prev_snap: tuple[str, str, str, str] | None = None
         self._prev_field_snap: tuple[str, str, str, str] | None = None
+        self._prev_field_title_norm = ""
         self._step_sent_at = 0.0
         self.field_steps = 0
         self.unchanged_steps = 0
+        self.reversals = 0
         self._step_dir: str | None = None
         self._prev_step_val: int | None = None
         self._title_mismatch_count = 0
@@ -921,9 +946,11 @@ class TimeSyncController:
         self._last_find_snap = None
         self._submenu_enter_prev_snap = None
         self._prev_field_snap = None
+        self._prev_field_title_norm = ""
         self._step_sent_at = 0.0
         self.field_steps = 0
         self.unchanged_steps = 0
+        self.reversals = 0
         self._step_dir = None
         self._prev_step_val = None
         self._title_mismatch_count = 0
@@ -1016,6 +1043,7 @@ class TimeSyncController:
         is_main_screen: bool,
         stable_snapshot: tuple[str, str, str, str] | None,
         target_dt,
+        edit_mode: bool = False,
     ) -> str | None:
         eff_dt = self.commit_dt if self.commit_dt is not None else target_dt
 
@@ -1054,6 +1082,12 @@ class TimeSyncController:
                 return "aborted"
 
         elif self.state == "FIND_WAIT_PAGE":
+            if edit_mode:
+                self.last_message = (
+                    "neočekávaný editační režim při synchronizaci času — bezpečně ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_find_snap
@@ -1080,7 +1114,7 @@ class TimeSyncController:
 
             if (
                 (self.find_steps > 1 and is_main_screen)
-                or self.find_same_count >= 2
+                or self.find_same_count >= 3
                 or self.find_steps >= self.MAX_FIND_STEPS
             ):
                 self.last_message = f"stránka nastavení času nebyla v menu nalezena ({self.find_steps} stránek)."
@@ -1095,6 +1129,12 @@ class TimeSyncController:
             return None
 
         elif self.state == "SUBMENU_ENTER_WAIT":
+            if edit_mode:
+                self.last_message = (
+                    "neočekávaný editační režim při synchronizaci času — bezpečně ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._submenu_enter_prev_snap
@@ -1106,6 +1146,12 @@ class TimeSyncController:
             return None
 
         elif self.state == "FIELD_INSPECT":
+            if edit_mode:
+                self.last_message = (
+                    "neočekávaný editační režim při synchronizaci času — bezpečně ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             if stable_snapshot is None:
                 if now >= self.wait_until:
                     self.last_message = "obrazovka podmenu času se nenačetla."
@@ -1131,6 +1177,7 @@ class TimeSyncController:
             if cur_val == target_val:
                 if self.field_index + 1 < len(self.FIELDS):
                     self._prev_field_snap = stable_snapshot
+                    self._prev_field_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
                     self.press_count = 0
                     self.state = "NEXT_FIELD_SEND_UP"
                 else:
@@ -1146,6 +1193,7 @@ class TimeSyncController:
             self.current_val = cur_val
             self.field_steps = 0
             self.unchanged_steps = 0
+            self.reversals = 0
             self._abort_after_save = False
             self.press_count = 0
             self.state = "FIELD_EDIT_ENTER_SEND"
@@ -1171,11 +1219,10 @@ class TimeSyncController:
                 self.unchanged_steps = 0
                 self.edited_any = True
                 target_val = self._target_for_field(field_name, eff_dt)
-                if self.current_val == target_val or self.field_steps >= self.MAX_FIELD_STEPS:
+                if self.current_val == target_val:
                     self._abort_after_save = False
                     if (
                         field_name == "minute"
-                        and self.current_val == target_val
                         and self.wait_for_minute_boundary
                         and self.commit_dt is not None
                     ):
@@ -1190,25 +1237,31 @@ class TimeSyncController:
                             return None
                     self.press_count = 0
                     self.state = "FIELD_EDIT_SAVE_SEND"
+                elif self.field_steps >= self.MAX_FIELD_STEPS:
+                    self.last_message = (
+                        f"pole '{field_name}' nedosáhlo cíle v limitu kroků, ruším synchronizaci bez uložení."
+                    )
+                    self._enter_return_home("aborted")
                 else:
+                    next_dir = circular_step_direction(self.current_val, target_val, modulo)
+                    if self._step_dir is not None and next_dir != self._step_dir:
+                        self.reversals += 1
+                        if self.reversals > self.MAX_REVERSALS:
+                            self.last_message = (
+                                f"pole '{field_name}' osciluje kolem cíle, ruším synchronizaci bez uložení."
+                            )
+                            self._enter_return_home("aborted")
+                            return None
                     self._prepare_time_step(target_val, modulo)
                 return None
 
             if now >= self.wait_until:
                 self.unchanged_steps += 1
                 if self.unchanged_steps >= self.MAX_UNCHANGED_STEPS:
-                    if self.current_val != self.initial_val:
-                        self.last_message = (
-                            f"pole '{field_name}' nereagovalo na další krok, ukládám dosažený stav a ukončuji."
-                        )
-                        self._abort_after_save = True
-                        self.press_count = 0
-                        self.state = "FIELD_EDIT_SAVE_SEND"
-                    else:
-                        self.last_message = (
-                            f"pole '{field_name}' nereagovalo na šipky při editaci, ruším synchronizaci."
-                        )
-                        self._enter_return_home("aborted")
+                    self.last_message = (
+                        f"pole '{field_name}' nereagovalo na šipky při editaci, ruším synchronizaci bez uložení."
+                    )
+                    self._enter_return_home("aborted")
                 else:
                     self._prepare_time_step(self._target_for_field(field_name, eff_dt), modulo)
             return None
@@ -1229,6 +1282,11 @@ class TimeSyncController:
                     self._enter_return_home("aborted")
                 elif self.field_index + 1 < len(self.FIELDS):
                     self._prev_field_snap = stable_snapshot
+                    self._prev_field_title_norm = (
+                        normalize_lcd_text(" ".join(stable_snapshot[:3]))
+                        if stable_snapshot is not None
+                        else self.field_title_norm
+                    )
                     self.press_count = 0
                     self.state = "NEXT_FIELD_SEND_UP"
                 else:
@@ -1240,12 +1298,30 @@ class TimeSyncController:
             return None
 
         elif self.state == "NEXT_FIELD_WAIT_UP":
+            if edit_mode:
+                self.last_message = (
+                    "neočekávaný editační režim při synchronizaci času — bezpečně ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._prev_field_snap
                 and now >= self._step_sent_at + 0.35
             )
             if now >= self.wait_until or early_ready:
+                if (
+                    stable_snapshot is not None
+                    and self._prev_field_snap is not None
+                    and self._prev_field_title_norm
+                    and normalize_lcd_text(" ".join(stable_snapshot[:3])) == self._prev_field_title_norm
+                    and stable_snapshot[3] != self._prev_field_snap[3]
+                ):
+                    self.last_message = (
+                        "hodnota pole času se změnila bez přechodu na další pole — bezpečně ruším bez uložení."
+                    )
+                    self._enter_return_home("aborted")
+                    return None
                 if is_main_screen:
                     self._enter_return_home("done" if self.edited_any else "aborted")
                 else:
@@ -1274,7 +1350,7 @@ class TimeSyncController:
     def next_tx_action(self, now: float) -> tuple[str, bool] | None:
         if self.state == "HOME_START_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "HOME_START_RELEASE"
             return ("zpet", True)
@@ -1287,7 +1363,7 @@ class TimeSyncController:
 
         if self.state == "FIND_SEND_DOWN":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIND_RELEASE_DOWN"
             return ("sipka_dolu", True)
@@ -1301,7 +1377,7 @@ class TimeSyncController:
 
         if self.state == "SUBMENU_ENTER_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "SUBMENU_ENTER_RELEASE"
             return ("enter", True)
@@ -1315,7 +1391,7 @@ class TimeSyncController:
 
         if self.state == "FIELD_EDIT_ENTER_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIELD_EDIT_ENTER_RELEASE"
             return ("enter", True)
@@ -1328,7 +1404,7 @@ class TimeSyncController:
 
         if self.state == "FIELD_EDIT_STEP_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIELD_EDIT_STEP_RELEASE"
             return (self._step_dir, True)
@@ -1342,7 +1418,7 @@ class TimeSyncController:
 
         if self.state == "FIELD_EDIT_SAVE_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIELD_EDIT_SAVE_RELEASE"
             return ("enter", True)
@@ -1355,7 +1431,7 @@ class TimeSyncController:
 
         if self.state == "NEXT_FIELD_SEND_UP":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "NEXT_FIELD_RELEASE_UP"
             return ("sipka_nahoru", True)
@@ -1369,7 +1445,7 @@ class TimeSyncController:
 
         if self.state == "RETURN_SEND_HOME":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "RETURN_RELEASE_HOME"
             return ("zpet", True)
@@ -1391,6 +1467,7 @@ class ServiceMenuReadController:
     MAX_FIND_STEPS = 30
     MAX_FIND_PASSES = 2
     MAX_SCAN_STEPS = 30
+    PRESS_COUNT = 1
     RELEASE_COUNT = 2
 
     HOME_WAIT_S = 0.6
@@ -1411,6 +1488,7 @@ class ServiceMenuReadController:
         self._last_snap: tuple[str, str, str, str] | None = None
         self._entry_snap: tuple[str, str, str, str] | None = None
         self._first_submenu_title_norm = ""
+        self._last_title_norm = ""
         self._step_sent_at = 0.0
         self._outcome = "aborted"
         self.wait_until = 0.0
@@ -1433,6 +1511,7 @@ class ServiceMenuReadController:
         self._last_snap = None
         self._entry_snap = None
         self._first_submenu_title_norm = ""
+        self._last_title_norm = ""
         self._step_sent_at = 0.0
         self._outcome = "aborted"
         self.wait_until = 0.0
@@ -1458,6 +1537,7 @@ class ServiceMenuReadController:
         is_main_screen: bool,
         stable_snapshot: tuple[str, str, str, str] | None,
         on_page=None,
+        edit_mode: bool = False,
     ) -> str | None:
         if self.state == "HOME_START_WAIT":
             if is_main_screen:
@@ -1475,6 +1555,12 @@ class ServiceMenuReadController:
                 return "aborted"
 
         elif self.state == "FIND_SERVICE_WAIT":
+            if edit_mode:
+                self.last_message = (
+                    "Detekován neočekávaný editační režim při čtení servisního menu — okamžitě ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_snap
@@ -1513,7 +1599,7 @@ class ServiceMenuReadController:
                 self.reset()
                 return "aborted"
 
-            if self.find_same_count >= 2 or self.find_steps >= self.MAX_FIND_STEPS:
+            if self.find_same_count >= 3 or self.find_steps >= self.MAX_FIND_STEPS:
                 self.last_message = f"Stránka servisního nastavení nebyla nalezena ({self.find_steps} stránek)."
                 if is_main_screen:
                     self.reset()
@@ -1526,6 +1612,12 @@ class ServiceMenuReadController:
             return None
 
         elif self.state == "ENTER_SERVICE_WAIT":
+            if edit_mode:
+                self.last_message = (
+                    "Detekován neočekávaný editační režim při čtení servisního menu — okamžitě ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._entry_snap
@@ -1548,6 +1640,7 @@ class ServiceMenuReadController:
                 return None
 
             self._first_submenu_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
+            self._last_title_norm = self._first_submenu_title_norm
             self._last_snap = stable_snapshot
             self.pages_visited = 1
             self.sub_same_count = 0
@@ -1558,6 +1651,12 @@ class ServiceMenuReadController:
             return None
 
         elif self.state == "SCAN_WAIT_PAGE":
+            if edit_mode:
+                self.last_message = (
+                    "Detekován neočekávaný editační režim při čtení servisního menu — okamžitě ruším bez uložení."
+                )
+                self._enter_return_home("aborted")
+                return None
             early_ready = (
                 stable_snapshot is not None
                 and stable_snapshot != self._last_snap
@@ -1579,6 +1678,17 @@ class ServiceMenuReadController:
             elif stable_snapshot is not None:
                 cur_title_norm = normalize_lcd_text(" ".join(stable_snapshot[:3]))
                 if (
+                    self._last_title_norm
+                    and cur_title_norm == self._last_title_norm
+                    and self._last_snap is not None
+                    and stable_snapshot[3] != self._last_snap[3]
+                ):
+                    self.last_message = (
+                        "Hodnota stránky se změnila bez posunu menu (editační režim) — okamžitě ruším bez uložení."
+                    )
+                    self._enter_return_home("aborted")
+                    return None
+                if (
                     self.pages_visited >= 2
                     and self._first_submenu_title_norm
                     and cur_title_norm == self._first_submenu_title_norm
@@ -1588,13 +1698,14 @@ class ServiceMenuReadController:
                     return None
                 self.sub_same_count = 0
                 self._last_snap = stable_snapshot
+                self._last_title_norm = cur_title_norm
                 self.pages_visited += 1
                 if on_page is not None:
                     on_page(stable_snapshot)
             else:
                 self.sub_same_count += 1
 
-            if self.sub_same_count >= 2 or self.pages_visited >= self.MAX_SCAN_STEPS:
+            if self.sub_same_count >= 3 or self.pages_visited >= self.MAX_SCAN_STEPS:
                 self.last_message = f"Načítání servisních parametrů dokončeno ({self.pages_visited} stránek)."
                 self._enter_return_home("done")
                 return None
@@ -1623,7 +1734,7 @@ class ServiceMenuReadController:
     def next_tx_action(self, now: float) -> tuple[str, bool] | None:
         if self.state == "HOME_START_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "HOME_START_RELEASE"
             return ("zpet", True)
@@ -1636,7 +1747,7 @@ class ServiceMenuReadController:
 
         if self.state == "FIND_SERVICE_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "FIND_SERVICE_RELEASE"
             return ("sipka_dolu", True)
@@ -1650,7 +1761,7 @@ class ServiceMenuReadController:
 
         if self.state == "ENTER_SERVICE_SEND":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "ENTER_SERVICE_RELEASE"
             return ("enter", True)
@@ -1664,7 +1775,7 @@ class ServiceMenuReadController:
 
         if self.state == "SCAN_SEND_DOWN":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "SCAN_RELEASE_DOWN"
             return ("sipka_dolu", True)
@@ -1678,7 +1789,7 @@ class ServiceMenuReadController:
 
         if self.state == "RETURN_SEND_HOME":
             self.press_count += 1
-            if self.press_count >= 2:
+            if self.press_count >= self.PRESS_COUNT:
                 self.release_count = 0
                 self.state = "RETURN_RELEASE_HOME"
             return ("zpet", True)

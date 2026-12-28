@@ -67,7 +67,7 @@ from state_machine import (
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.13.0"
+ADDON_VERSION = "1.13.1"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
@@ -77,6 +77,8 @@ HA_STATUS_TOPIC = f"{DISCOVERY_PREFIX}/status"
 CMD_QUEUE_MAXSIZE = 16
 MAX_CMD_PAYLOAD_BYTES = 64
 POWER_COOLDOWN_SECONDS = 5.0
+PRESS_COUNT = 1
+RELEASE_COUNT = 2
 SINGLE_RELEASE_COOLDOWN_SECONDS = 0.25
 MAX_TX_STALE_SKIPS = 3
 MACRO_DEBOUNCE_SECONDS = 2.0
@@ -1334,6 +1336,7 @@ def main() -> int:
     page_lines: dict[int, str] = {}
     prev_snapshot = None
     stable_snapshot = None
+    stable_edit_mode = False
 
     refresh_interval = auto_refresh_minutes * 60 if auto_refresh_minutes > 0 else 0
     # První automatické načtení proběhne 15 s po startu, další každých auto_refresh_minutes minut
@@ -1807,21 +1810,27 @@ def main() -> int:
                         else:
                             params_same_count += 1
 
-                        # Konec menu po návratu na hlavní obrazovku nebo po 2 stejných stránkách za sebou
-                        if (params_step > 1 and is_main_screen) or (params_same_count >= 2) or (params_step >= PARAMS_MAX_STEPS):
-                            summary_msg = f"Načítání parametrů dokončeno ({params_step} stránek)."
-                            print(f"[RS485] Makro: {summary_msg}")
-                            if is_main_screen:
-                                nav_state = "IDLE"
-                                suppress_lcd_preview = False
-                                set_operation("idle", last_result=summary_msg)
+                        if stable_edit_mode:
+                            print("[RS485][SEC] Makro načítání parametrů: detekován neočekávaný editační režim, ruším a vracím DOMŮ.")
+                            press_count = 0
+                            return_retries = 0
+                            nav_state = "SEND_HOME_END"
+                        else:
+                            # Konec menu po návratu na hlavní obrazovku nebo po 3 stejných stránkách za sebou
+                            if (params_step > 1 and is_main_screen) or (params_same_count >= 3) or (params_step >= PARAMS_MAX_STEPS):
+                                summary_msg = f"Načítání parametrů dokončeno ({params_step} stránek)."
+                                print(f"[RS485] Makro: {summary_msg}")
+                                if is_main_screen:
+                                    nav_state = "IDLE"
+                                    suppress_lcd_preview = False
+                                    set_operation("idle", last_result=summary_msg)
+                                else:
+                                    press_count = 0
+                                    return_retries = 0
+                                    nav_state = "SEND_HOME_END"
                             else:
                                 press_count = 0
-                                return_retries = 0
-                                nav_state = "SEND_HOME_END"
-                        else:
-                            press_count = 0
-                            nav_state = "PARAMS_SEND_DOWN"
+                                nav_state = "PARAMS_SEND_DOWN"
                 elif nav_state == "VERIFY_HOME":
                     if is_main_screen:
                         nav_state = "IDLE"
@@ -1857,7 +1866,9 @@ def main() -> int:
                             republish_state("rezim")
                         set_operation("idle", last_result=preset_ctrl.last_message)
                 elif nav_state == "PARAM_WRITE":
-                    write_outcome = param_write_ctrl.tick(now, is_main_screen, stable_snapshot, tr)
+                    write_outcome = param_write_ctrl.tick(
+                        now, is_main_screen, stable_snapshot, tr, edit_mode=stable_edit_mode
+                    )
                     if write_outcome is not None:
                         pkey = param_write_ctrl.last_param_key
                         if param_write_ctrl.last_message:
@@ -1875,6 +1886,7 @@ def main() -> int:
                         is_main_screen,
                         stable_snapshot,
                         on_page=parse_menu_page,
+                        edit_mode=stable_edit_mode,
                     )
                     if svc_outcome is not None:
                         if service_read_ctrl.last_message:
@@ -1883,7 +1895,13 @@ def main() -> int:
                         suppress_lcd_preview = False
                         set_operation("idle", last_result=service_read_ctrl.last_message)
                 elif nav_state == "TIME_SYNC":
-                    sync_outcome = time_sync_ctrl.tick(now, is_main_screen, stable_snapshot, datetime.now(local_tz))
+                    sync_outcome = time_sync_ctrl.tick(
+                        now,
+                        is_main_screen,
+                        stable_snapshot,
+                        datetime.now(local_tz),
+                        edit_mode=stable_edit_mode,
+                    )
                     if sync_outcome is not None:
                         if time_sync_ctrl.last_message:
                             print(f"[RS485] Synchronizace času: {time_sync_ctrl.last_message}")
@@ -1893,6 +1911,19 @@ def main() -> int:
                         nav_state = "IDLE"
                         suppress_lcd_preview = False
                         set_operation("idle", last_result=time_sync_ctrl.last_message)
+
+                # Pokud čeká automatická synchronizace času ještě na hlavní obrazovce před :00,
+                # ruční příkaz uživatele má přednost a automatickou synchronizaci odloží.
+                if (
+                    nav_state == "TIME_SYNC"
+                    and time_sync_ctrl.state == "WAIT_SYNC_WINDOW"
+                    and suppress_lcd_preview
+                    and not cmd_queue.empty()
+                ):
+                    print("[RS485] Odkládám čekající automatickou synchronizaci času kvůli ručnímu příkazu.")
+                    time_sync_ctrl.reset()
+                    nav_state = "IDLE"
+                    suppress_lcd_preview = False
 
                 # Okamžité vyjmutí příkazu z fronty mimo kritické TX okno RS485
                 if nav_state == "IDLE" and (not cmd_queue.empty() or pending_climate_mode is not None):
@@ -1942,8 +1973,6 @@ def main() -> int:
                         auto_time_sync_threshold > 0
                         and rs485_online
                         and nav_state == "IDLE"
-                        and cmd_queue.empty()
-                        and user_quiet
                         and (now - last_time_sync_check_at) >= 1.0
                     ):
                         last_time_sync_check_at = now
@@ -1957,13 +1986,14 @@ def main() -> int:
                         needs_sync = (
                             isinstance(cur_drift, int) and abs(cur_drift) >= auto_time_sync_threshold
                         ) or day_mismatch
-                        if needs_sync:
+                        if not needs_sync or not user_quiet or not is_main_screen:
+                            drift_exceeded_since = None
+                        elif cmd_queue.empty():
                             if drift_exceeded_since is None:
                                 drift_exceeded_since = now
                             elif (
                                 (now - drift_exceeded_since) >= AUTO_TIME_SYNC_CONFIRM_SECONDS
                                 and now >= next_auto_time_sync_allowed
-                                and is_main_screen
                                 and last_published.get("alarm") != "ON"
                             ):
                                 print(
@@ -1975,8 +2005,6 @@ def main() -> int:
                                 except queue.Full:
                                     pass
                                 drift_exceeded_since = None
-                        else:
-                            drift_exceeded_since = None
 
                     # Jednorázové automatické načtení parametrů kotle po startu
                     if auto_params_pending and now >= auto_params_at and nav_state == "IDLE" and cmd_queue.empty() and rs485_online:
@@ -2028,6 +2056,9 @@ def main() -> int:
                 button_pressed = False
                 is_main_screen = False
                 current_mode_code = None
+                prev_snapshot = None
+                stable_snapshot = None
+                stable_edit_mode = False
                 tx_stale_skip_streak = 0
                 buf.clear()
                 stable_filter.reset()
@@ -2098,50 +2129,51 @@ def main() -> int:
                                 if nav_state == "SEND_SINGLE":
                                     write_rs485(active_btn[1], True)
                                     press_count += 1
-                                    if press_count >= 2:
+                                    if press_count >= PRESS_COUNT:
                                         post_tx_logs.append(f"[RS485] Stisknuto: {active_btn[0]}")
                                         release_count = 0
                                         nav_state = "RELEASE_SINGLE"
                                 elif nav_state == "RELEASE_SINGLE":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         wait_until = time.monotonic() + SINGLE_RELEASE_COOLDOWN_SECONDS
                                         single_done_msg = f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno"
                                         nav_state = "SINGLE_COOLDOWN"
                                 elif nav_state == "SEND_HOME_START":
                                     write_rs485(active_buttons["zpet"][1], True)
                                     press_count += 1
-                                    if press_count >= 2:
+                                    if press_count >= PRESS_COUNT:
                                         post_tx_logs.append("[RS485] Makro: DOMŮ (reset obrazovky)")
                                         release_count = 0
                                         nav_state = "RELEASE_HOME_START"
                                 elif nav_state == "RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         prev_snapshot = None
                                         stable_snapshot = None
+                                        stable_edit_mode = False
                                         wait_until = time.monotonic() + 0.4
                                         nav_state = "WAIT_HOME"
                                 elif nav_state == "SEND_UP":
                                     write_rs485(active_buttons["sipka_nahoru"][1], True)
                                     press_count += 1
-                                    if press_count >= 2:
+                                    if press_count >= PRESS_COUNT:
                                         post_tx_logs.append("[RS485] Makro: NAHORU")
                                         release_count = 0
                                         nav_state = "RELEASE_UP"
                                 elif nav_state == "RELEASE_UP":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         nav_state = "WAIT_DATA"
                                         wait_until = time.monotonic() + 1.5
                                 elif nav_state == "SEND_HOME_END":
                                     if seen_temps or not is_main_screen:
                                         write_rs485(active_buttons["zpet"][1], True)
                                         press_count += 1
-                                        if press_count >= 2:
+                                        if press_count >= PRESS_COUNT:
                                             if return_retries == 0 and seen_temps:
                                                 summary = ", ".join(f"{k}={v}" for k, v in seen_temps.items())
                                                 post_tx_logs.append(f"[RS485] Makro: DOMŮ (načteno {len(seen_temps)}/4: {summary})")
@@ -2155,37 +2187,40 @@ def main() -> int:
                                 elif nav_state == "RELEASE_HOME_END":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         prev_snapshot = None
                                         stable_snapshot = None
+                                        stable_edit_mode = False
                                         wait_until = time.monotonic() + 0.35
                                         nav_state = "VERIFY_HOME"
                                 elif nav_state == "PARAMS_SEND_HOME_START":
                                     write_rs485(active_buttons["zpet"][1], True)
                                     press_count += 1
-                                    if press_count >= 2:
+                                    if press_count >= PRESS_COUNT:
                                         release_count = 0
                                         nav_state = "PARAMS_RELEASE_HOME_START"
                                 elif nav_state == "PARAMS_RELEASE_HOME_START":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         prev_snapshot = None
                                         stable_snapshot = None
+                                        stable_edit_mode = False
                                         wait_until = time.monotonic() + 0.4
                                         nav_state = "PARAMS_WAIT_HOME"
                                 elif nav_state == "PARAMS_SEND_DOWN":
                                     write_rs485(active_buttons["sipka_dolu"][1], True)
                                     press_count += 1
-                                    if press_count >= 2:
+                                    if press_count >= PRESS_COUNT:
                                         release_count = 0
                                         nav_state = "PARAMS_RELEASE_DOWN"
                                 elif nav_state == "PARAMS_RELEASE_DOWN":
                                     write_rs485(btn_idle, False)
                                     release_count += 1
-                                    if release_count >= 2:
+                                    if release_count >= RELEASE_COUNT:
                                         prev_snapshot = None
                                         stable_snapshot = None
+                                        stable_edit_mode = False
                                         params_step_sent_at = time.monotonic()
                                         wait_until = params_step_sent_at + 1.1
                                         nav_state = "PARAMS_WAIT_PAGE"
@@ -2197,6 +2232,7 @@ def main() -> int:
                                         if not is_press and preset_ctrl.state == "WAIT_HOME":
                                             prev_snapshot = None
                                             stable_snapshot = None
+                                            stable_edit_mode = False
                                 elif nav_state == "PARAM_WRITE":
                                     tx_action = param_write_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
@@ -2211,6 +2247,7 @@ def main() -> int:
                                         ):
                                             prev_snapshot = None
                                             stable_snapshot = None
+                                            stable_edit_mode = False
                                 elif nav_state == "SERVICE_READ":
                                     tx_action = service_read_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
@@ -2225,6 +2262,7 @@ def main() -> int:
                                         ):
                                             prev_snapshot = None
                                             stable_snapshot = None
+                                            stable_edit_mode = False
                                 elif nav_state == "TIME_SYNC":
                                     tx_action = time_sync_ctrl.next_tx_action(time.monotonic())
                                     if tx_action is not None:
@@ -2239,6 +2277,7 @@ def main() -> int:
                                         ):
                                             prev_snapshot = None
                                             stable_snapshot = None
+                                            stable_edit_mode = False
                             except (serial.SerialException, OSError) as exc:
                                 print(f"[RS485] Chyba zápisu na sériový port ({exc}), restartuji připojení...")
                                 try:
@@ -2255,6 +2294,9 @@ def main() -> int:
                                 button_pressed = False
                                 is_main_screen = False
                                 current_mode_code = None
+                                prev_snapshot = None
+                                stable_snapshot = None
+                                stable_edit_mode = False
                                 tx_stale_skip_streak = 0
                                 buf.clear()
                                 stable_filter.reset()
@@ -2365,7 +2407,9 @@ def main() -> int:
                             elif nav_state == "TIME_SYNC":
                                 time_sync_ctrl.on_live_snapshot(snap)
                             if snap == prev_snapshot:
+                                cur_edit_mode = is_alt_mode or (page_raw_payloads.get(3, b"")[:1] == b"\x01")
                                 stable_snapshot = snap
+                                stable_edit_mode = cur_edit_mode
                                 if debug and stable_snapshot != last_debug_snapshot:
                                     print(f"[DEBUG][LCD] main={is_main_screen} snap={stable_snapshot}")
                                     for idx in range(4):
@@ -2373,11 +2417,11 @@ def main() -> int:
                                         if any(x not in (0, 3) and not (32 <= x <= 126) for x in raw):
                                             print(f"[DEBUG][LCD-HEX] L{idx}={raw.hex(' ')}")
                                     last_debug_snapshot = stable_snapshot
-                                if stable_snapshot != last_web_snapshot or is_alt_mode != last_web_edit_mode:
+                                if stable_snapshot != last_web_snapshot or cur_edit_mode != last_web_edit_mode:
                                     web_state.update(
                                         lcd_lines=list(stable_snapshot),
                                         is_main_screen=is_main_screen,
-                                        edit_mode=is_alt_mode,
+                                        edit_mode=cur_edit_mode,
                                     )
                                     if stable_snapshot != last_web_snapshot:
                                         web_state.append_diag(
@@ -2385,12 +2429,12 @@ def main() -> int:
                                             f"main={is_main_screen} | " + " | ".join(stable_snapshot),
                                         )
                                         last_web_snapshot = stable_snapshot
-                                    last_web_edit_mode = is_alt_mode
+                                    last_web_edit_mode = cur_edit_mode
                                 if not suppress_lcd_preview:
                                     lcd_state, lcd_attrs = format_lcd_preview(
                                         stable_snapshot,
                                         is_main_screen,
-                                        edit_mode=is_alt_mode,
+                                        edit_mode=cur_edit_mode,
                                     )
                                     send("lcd_displej", lcd_state)
                                     send("lcd_displej_attributes", json.dumps(lcd_attrs, ensure_ascii=False))

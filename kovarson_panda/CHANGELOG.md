@@ -1,3 +1,11 @@
+## 1.13.1
+
+- **Kritická oprava dvojitého stisku tlačítek (`PRESS_COUNT = 1`)**: po zapnutí nízké latence FTDI převodníku (`1 ms`) ve v1.12.4 dorazilo 100 % RS485 paketů a starší pojistka `2×` stisku se projevila jako **2 skutečné stisky** (přeskakování položek o 2 / ±2, dvojitý `ENTER` okamžitě otevíral editaci na `Hodina` a `Jazyk`). Nyní se u všech 4 stavových automatů i přímých tlačítek/maker odesílá přesně **`1×` stisk a `2×` uvolnění (`btn_idle`)**.
+- **Bezpečnostní pojistka proti nechtěnému editačnímu režimu (`edit_mode`)**: sledování `stable_edit_mode` (`frame[3]` alt mode i `L3[0] == 0x01`) + kontrola změny hodnoty při stejném titulku stránky ve všech čtecích/procházecích stavech (`ServiceMenuReadController`, `ParameterWriteController`, `TimeSyncController`, `PARAMS_WAIT_PAGE`). Při neočekávaném vstupu do editace doplněk okamžitě stiskne `zpet` a ukončí akci bez uložení.
+- **Zpevněný `TimeSyncController`**: přidána ochrana proti oscilaci kolem cíle (`MAX_REVERSALS = 1`) a bezpečné zrušení bez uložení (`zpet` místo `ENTER`) při dosažení limitu kroků nebo timeoutu.
+- **Oprava plánování automatické synchronizace času**: `drift_exceeded_since` se nyní resetuje vždy při aktivitě uživatele nebo mimo hlavní obrazovku (skutečných 65 s souvislé odchylky), a ruční příkaz uživatele odloží čekající automatickou synchronizaci v `WAIT_SYNC_WINDOW` (před odesláním prvního paketu).
+- Zvýšen limit opakování při nehybné stránce z `2` na `3` (`find_same_count`, `sub_same_count`, `params_same_count`) pro odolnost vůči ojedinělému ztracenému paketu na pomalejších převodnících.
+
 ## 1.13.0
 
 - Přidána podpora **čtení servisního menu** (*Servisní nastavení*, `ServiceMenuReadController`): ruční tlačítko **Načíst servisní parametry** (`nacist_servisni_parametry`, neběží automaticky po startu ani v intervalu), pasivní parsování při ručním procházení a **18 diagnostických entit** (`17` senzorů + binární senzor `priorita_tuv_nastaveni`) ve všech 10 jazycích, včetně ochrany proti falešným alarmům na servisních obrazovkách a bezpečného zrušení u firmwarů vyžadujících PIN.

@@ -13,11 +13,9 @@ def _press_tx(ctrl, t: float, expected_btn: str):
     a1 = ctrl.next_tx_action(t)
     a2 = ctrl.next_tx_action(t + 0.1)
     a3 = ctrl.next_tx_action(t + 0.2)
-    a4 = ctrl.next_tx_action(t + 0.3)
     assert a1 == (expected_btn, True), f"Expected ({expected_btn}, True), got {a1}"
-    assert a2 == (expected_btn, True), f"Expected ({expected_btn}, True), got {a2}"
+    assert a2 == ("idle", False), f"Expected ('idle', False), got {a2}"
     assert a3 == ("idle", False), f"Expected ('idle', False), got {a3}"
-    assert a4 == ("idle", False), f"Expected ('idle', False), got {a4}"
 
 
 class TestParameterWriteController(unittest.TestCase):
@@ -478,6 +476,33 @@ class TestParameterWriteController(unittest.TestCase):
         _press_tx(ctrl, 2.0, "zpet")
         self.assertEqual(ctrl.tick(2.4, True, ("0:30   D/N", "", "", "Dozor"), self.tr), "aborted")
 
+    def test_service_menu_write_aborts_on_unexpected_edit_mode(self):
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("0:30   D/N", "", "Tzad = 61°C", "Dozor")
+        # Unexpected edit_mode during SERVICE_ENTER_WAIT
+        ctrl = ParameterWriteController()
+        self.assertTrue(ctrl.start("hystereze", 3, True))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, svc_entry, self.tr))
+        _press_tx(ctrl, 1.0, "enter")
+        self.assertIsNone(ctrl.tick(1.8, False, ("Jazyk", "", "", "cesky"), self.tr, edit_mode=True))
+        self.assertIn("editační režim", ctrl.last_message)
+        _press_tx(ctrl, 2.0, "zpet")
+        self.assertEqual(ctrl.tick(2.4, True, main_page, self.tr), "aborted")
+
+        # Unexpected edit_mode during FIND_WAIT_PAGE
+        ctrl2 = ParameterWriteController()
+        self.assertTrue(ctrl2.start("hystereze", 3, True))
+        _press_tx(ctrl2, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl2.tick(0.8, False, svc_entry, self.tr))
+        _press_tx(ctrl2, 1.0, "enter")
+        self.assertIsNone(ctrl2.tick(1.8, False, ("Jazyk", "", "", "cesky"), self.tr, edit_mode=False))
+        _press_tx(ctrl2, 2.0, "sipka_nahoru")
+        self.assertIsNone(ctrl2.tick(2.8, False, ("Minimalni", "teplota", "", "40°C"), self.tr, edit_mode=True))
+        self.assertIn("editační režim", ctrl2.last_message)
+        _press_tx(ctrl2, 3.0, "zpet")
+        self.assertEqual(ctrl2.tick(3.4, True, main_page, self.tr), "aborted")
+
 
 class TestTimeSyncController(unittest.TestCase):
     def test_full_three_field_happy_path_with_circular_wrap_and_blink(self):
@@ -765,6 +790,47 @@ class TestTimeSyncController(unittest.TestCase):
         self.assertIsNone(ctrl.tick(22.1, False, ("Minuta", "", "", ":05"), datetime(2026, 12, 28, 12, 4, 47)))
         self.assertEqual(ctrl.state, "FIELD_EDIT_SAVE_SEND")
 
+    def test_aborts_immediately_on_unexpected_edit_mode_in_field_inspect(self):
+        ctrl = TimeSyncController()
+        target_dt = datetime(2026, 12, 28, 1, 7, 10)
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, ("Nastaveni", "casu", "", "1:04 PO"), target_dt))
+        _press_tx(ctrl, 1.0, "enter")
+        hr_screen = ("Hodina", "", "", "1:")
+        self.assertIsNone(ctrl.tick(1.8, False, hr_screen, target_dt, edit_mode=True))
+        self.assertIn("editační režim", ctrl.last_message)
+        # Must go straight to zpet (never arrows or enter)
+        _press_tx(ctrl, 2.0, "zpet")
+        self.assertEqual(ctrl.tick(2.4, True, ("1:04 D/N", "", "", "Dozor"), target_dt), "aborted")
+
+    def test_oscillation_guard_aborts_without_saving(self):
+        ctrl = TimeSyncController()
+        target_dt = datetime(2026, 12, 28, 6, 7, 10)
+        self.assertTrue(ctrl.start(is_main_screen=True, wait_for_minute_boundary=False))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, ("Nastaveni", "casu", "", "5:07 PO"), target_dt))
+        _press_tx(ctrl, 1.0, "enter")
+        hr_screen = ("Hodina", "", "", "5:")
+        self.assertIsNone(ctrl.tick(1.8, False, hr_screen, target_dt))
+        self.assertIsNone(ctrl.tick(1.9, False, hr_screen, target_dt))
+        _press_tx(ctrl, 2.0, "enter")
+        self.assertIsNone(ctrl.tick(2.9, False, hr_screen, target_dt))
+
+        # Step UP: 5 -> 7 (overshoots 6, 1st reversal allowed -> tries DOWN)
+        _press_tx(ctrl, 3.0, "sipka_nahoru")
+        ctrl.on_live_snapshot(("Hodina", "", "", "7:"))
+        ctrl.on_live_snapshot(("Hodina", "", "", "7:"))
+        self.assertIsNone(ctrl.tick(3.5, False, hr_screen, target_dt))
+        # Step DOWN: 7 -> 5 (overshoots 6 again, 2nd reversal -> abort via zpet, NEVER enter!)
+        _press_tx(ctrl, 4.0, "sipka_dolu")
+        ctrl.on_live_snapshot(("Hodina", "", "", "5:"))
+        ctrl.on_live_snapshot(("Hodina", "", "", "5:"))
+        self.assertIsNone(ctrl.tick(4.5, False, hr_screen, target_dt))
+        self.assertIn("osciluje", ctrl.last_message)
+        _press_tx(ctrl, 5.0, "zpet")
+        self.assertEqual(ctrl.tick(5.4, True, ("5:07 D/N", "", "", "Dozor"), target_dt), "aborted")
+
 
 class TestServiceMenuReadController(unittest.TestCase):
     def test_scan_full_circle_and_two_step_exit(self):
@@ -830,6 +896,36 @@ class TestServiceMenuReadController(unittest.TestCase):
         _press_tx(ctrl, 1.0, "sipka_dolu")
         self.assertIsNone(ctrl.tick(1.8, False, svc_entry))
         self.assertEqual(ctrl.state, "ENTER_SERVICE_SEND")
+
+    def test_aborts_immediately_on_edit_mode_after_enter(self):
+        ctrl = ServiceMenuReadController()
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("1:04   D/N", "", "Tzad = 65°C", "Dozor")
+        self.assertTrue(ctrl.start(is_main_screen=True))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, svc_entry))
+        _press_tx(ctrl, 1.0, "enter")
+        self.assertIsNone(ctrl.tick(1.8, False, ("Jazyk", "", "", "cesky"), edit_mode=True))
+        self.assertIn("editační režim", ctrl.last_message)
+        # Must go straight to zpet (never sipka_dolu or enter)
+        _press_tx(ctrl, 2.0, "zpet")
+        self.assertEqual(ctrl.tick(2.4, True, main_page), "aborted")
+
+    def test_aborts_immediately_on_same_title_value_change(self):
+        ctrl = ServiceMenuReadController()
+        svc_entry = ("Servisni", "nastaveni", "12-11-2015", "v2.22c")
+        main_page = ("1:04   D/N", "", "Tzad = 65°C", "Dozor")
+        self.assertTrue(ctrl.start(is_main_screen=True))
+        _press_tx(ctrl, 0.0, "sipka_dolu")
+        self.assertIsNone(ctrl.tick(0.8, False, svc_entry))
+        _press_tx(ctrl, 1.0, "enter")
+        self.assertIsNone(ctrl.tick(1.8, False, ("Jazyk", "", "", "cesky"), edit_mode=False))
+        _press_tx(ctrl, 2.0, "sipka_dolu")
+        # Even without edit_mode bit, Jazyk changing cesky -> polski must abort via zpet
+        self.assertIsNone(ctrl.tick(2.8, False, ("Jazyk", "", "", "polski"), edit_mode=False))
+        self.assertIn("editační režim", ctrl.last_message)
+        _press_tx(ctrl, 3.0, "zpet")
+        self.assertEqual(ctrl.tick(3.4, True, main_page), "aborted")
 
 
 if __name__ == "__main__":
