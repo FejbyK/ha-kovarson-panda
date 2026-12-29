@@ -247,6 +247,35 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertEqual(fake.written, [enter_pkt, btn_idle, btn_idle])
         self.assertNotIn(buttons["zpet"][1], fake.written)
 
+    def test_power_button_uses_short_non_dropping_settle_cooldown(self):
+        self.assertEqual(panda_mqtt.POWER_COOLDOWN_SECONDS, 1.0)
+        self.assertEqual(
+            panda_mqtt.single_release_cooldown_seconds("zap_vyp", in_manual_mode=False),
+            panda_mqtt.POWER_COOLDOWN_SECONDS,
+        )
+        self.assertEqual(
+            panda_mqtt.single_release_cooldown_seconds("zap_vyp", in_manual_mode=True),
+            panda_mqtt.SINGLE_RELEASE_COOLDOWN_SECONDS,
+        )
+        self.assertEqual(
+            panda_mqtt.single_release_cooldown_seconds("sipka_dolu", in_manual_mode=False),
+            panda_mqtt.SINGLE_RELEASE_COOLDOWN_SECONDS,
+        )
+        self.assertEqual(
+            panda_mqtt.single_release_cooldown_seconds(None, in_manual_mode=False),
+            panda_mqtt.SINGLE_RELEASE_COOLDOWN_SECONDS,
+        )
+
+        cmd_q = queue.Queue(maxsize=4)
+        dispatch = panda_mqtt.build_command_dispatcher(
+            {"base_topic": "kovarson_panda", "allow_raw_buttons": True},
+            cmd_q,
+        )
+        self.assertEqual(dispatch("zap_vyp", "PRESS")[0], 200)
+        self.assertEqual(dispatch("zap_vyp", "PRESS")[0], 200)
+        self.assertEqual(cmd_q.get_nowait(), ("zap_vyp", None))
+        self.assertEqual(cmd_q.get_nowait(), ("zap_vyp", None))
+
 
 if __name__ == "__main__":
     unittest.main()

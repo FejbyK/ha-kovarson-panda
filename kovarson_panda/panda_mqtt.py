@@ -91,7 +91,7 @@ HA_STATUS_TOPIC = f"{DISCOVERY_PREFIX}/status"
 CMD_QUEUE_MAXSIZE = 16
 PRIORITY_QUEUE_MAXSIZE = 8
 MAX_CMD_PAYLOAD_BYTES = 64
-POWER_COOLDOWN_SECONDS = 5.0
+POWER_COOLDOWN_SECONDS = 1.0
 PRESS_COUNT = 1
 RELEASE_COUNT = 2
 SINGLE_RELEASE_COOLDOWN_SECONDS = 0.25
@@ -251,6 +251,13 @@ def is_priority_stop_item(item) -> bool:
         if dev in ("feeder", "fan") and want_on is False:
             return True
     return False
+
+
+def single_release_cooldown_seconds(action: str | None, in_manual_mode: bool = False) -> float:
+    """Vrátí dobu ustálení po uvolnění tlačítka; u vypínače (mimo ruční režim) čeká na potvrzení stavu na LCD."""
+    if action == "zap_vyp" and not in_manual_mode:
+        return POWER_COOLDOWN_SECONDS
+    return SINGLE_RELEASE_COOLDOWN_SECONDS
 
 
 def safe_exit_manual_mode_on_shutdown(
@@ -1763,9 +1770,9 @@ def main() -> int:
     release_count = 0
     return_retries = 0
     active_btn = None
+    active_btn_action: str | None = None
     seen_temps: dict = {}
     pending_climate_mode = None
-    power_cooldown_until = 0.0
 
     # Stav pro makro načítání parametrů menu (šipkou dolů)
     params_step = 0
@@ -1926,7 +1933,7 @@ def main() -> int:
                 break
 
     def dequeue_next_command() -> None:
-        nonlocal nav_state, active_btn, press_count, power_cooldown_until
+        nonlocal nav_state, active_btn, active_btn_action, press_count
         nonlocal pending_climate_mode, suppress_lcd_preview, next_auto_refresh
         nonlocal params_step, params_same_count, params_last_snapshot
         nonlocal next_auto_time_sync_allowed, last_user_activity_at
@@ -2178,27 +2185,16 @@ def main() -> int:
                     nav_state = "SERVICE_READ"
                     set_operation("reading_service_params", detail="manual")
             elif action in active_buttons:
-                if action == "zap_vyp":
-                    if not in_manual_mode and time.monotonic() < power_cooldown_until:
-                        print("[RS485] Ochranná prodleva vypínače aktivní, přeskakuji stisk.")
-                    else:
-                        active_btn = (tr["buttons"][action], active_buttons[action][1])
-                        press_count = 0
-                        if not in_manual_mode:
-                            power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
-                        nav_state = "SEND_SINGLE"
-                        set_operation("button_press", detail=action)
-                else:
-                    active_btn = (tr["buttons"][action], active_buttons[action][1])
-                    press_count = 0
-                    nav_state = "SEND_SINGLE"
-                    set_operation("button_press", detail=action)
+                active_btn = (tr["buttons"][action], active_buttons[action][1])
+                active_btn_action = action
+                press_count = 0
+                nav_state = "SEND_SINGLE"
+                set_operation("button_press", detail=action)
 
         if (
                 nav_state == "IDLE"
                 and pending_climate_mode is not None
                 and not in_manual_mode
-                and time.monotonic() >= power_cooldown_until
         ):
             current_state = last_published.get("kotel_zapnuty")
             if pending_climate_mode == "heat" and last_published.get("alarm") == "ON":
@@ -2216,8 +2212,8 @@ def main() -> int:
                 want_on = pending_climate_mode == "heat"
                 if current_on != want_on:
                     active_btn = (tr["buttons"]["zap_vyp"], active_buttons["zap_vyp"][1])
+                    active_btn_action = "zap_vyp"
                     press_count = 0
-                    power_cooldown_until = time.monotonic() + POWER_COOLDOWN_SECONDS
                     nav_state = "SEND_SINGLE"
                     set_operation("button_press", detail="zap_vyp")
                 else:
@@ -2390,6 +2386,7 @@ def main() -> int:
                     nav_state = "SEND_UP"
                 elif nav_state == "SINGLE_COOLDOWN" and now >= wait_until:
                     nav_state = "IDLE"
+                    active_btn_action = None
                     suppress_lcd_preview = False
                     set_operation("idle", last_result=single_done_msg)
                 elif nav_state == "WAIT_DATA" and (len(seen_temps) >= 4 or now >= wait_until):
@@ -2771,6 +2768,8 @@ def main() -> int:
                     pass
                 ser = None
                 nav_state = "IDLE"
+                active_btn = None
+                active_btn_action = None
                 preset_ctrl.reset()
                 param_write_ctrl.reset()
                 service_read_ctrl.reset()
@@ -2873,7 +2872,9 @@ def main() -> int:
                                     write_rs485(btn_idle, False)
                                     release_count += 1
                                     if release_count >= RELEASE_COUNT:
-                                        wait_until = time.monotonic() + SINGLE_RELEASE_COOLDOWN_SECONDS
+                                        wait_until = time.monotonic() + single_release_cooldown_seconds(
+                                            active_btn_action, in_manual_mode=in_manual_mode
+                                        )
                                         single_done_msg = f"Stisknuto: {active_btn[0]}" if active_btn else "Dokončeno"
                                         nav_state = "SINGLE_COOLDOWN"
                                 elif nav_state == "SEND_HOME_START":
@@ -3036,6 +3037,8 @@ def main() -> int:
                                     pass
                                 ser = None
                                 nav_state = "IDLE"
+                                active_btn = None
+                                active_btn_action = None
                                 preset_ctrl.reset()
                                 param_write_ctrl.reset()
                                 service_read_ctrl.reset()

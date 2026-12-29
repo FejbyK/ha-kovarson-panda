@@ -381,7 +381,7 @@ safety limits and language always remain read-only.
 | Key (`<base_topic>/<key>`) | Type & availability                                | Description                                                         |
 |----------------------------|----------------------------------------------------|---------------------------------------------------------------------|
 | `rucni_ovladani`           | `switch` (`cmd/manual_mode`)                       | Enters `Manual control` mode and exits safely via `OK`              |
-| `rucni_podavac`            | `switch` (available when `rucni_ovladani = ON`)    | Manual feeder (`zap_vyp`, bit `0x01`, skips the 5 s power cooldown) |
+| `rucni_podavac`            | `switch` (available when `rucni_ovladani = ON`)    | Manual feeder (`zap_vyp`, bit `0x01`, skips the power settle delay) |
 | `rucni_ventilator`         | `switch` (available when `rucni_ovladani = ON`)    | Manual fan (`BACK`, bit `0x02`)                                     |
 | `rucni_cerpadlo`           | `switch` (available when `rucni_ovladani = ON`)    | Manual CH pump (`Mode`, bit `0x04`)                                 |
 | `rucni_otacky_ventilatoru` | `number` `10–100 %` (when `rucni_ventilator = ON`) | Manual fan speed verified directly from the LCD                     |

@@ -381,7 +381,7 @@ limity a jazyk zůstávají vždy jen pro čtení.
 | Klíč (`<base_topic>/<klíč>`) | Typ a dostupnost                                  | Popis                                                                |
 |------------------------------|---------------------------------------------------|----------------------------------------------------------------------|
 | `rucni_ovladani`             | `switch` (`cmd/manual_mode`)                      | Vstoupí do režimu `Ruční ovládání` a při vypnutí ho ukončí přes `OK` |
-| `rucni_podavac`              | `switch` (dostupné při `rucni_ovladani = ON`)     | Ruční podavač (`zap_vyp`, bit `0x01`, bez 5s prodlevy vypínače)      |
+| `rucni_podavac`              | `switch` (dostupné při `rucni_ovladani = ON`)     | Ruční podavač (`zap_vyp`, bit `0x01`, bez prodlevy vypínače)         |
 | `rucni_ventilator`           | `switch` (dostupné při `rucni_ovladani = ON`)     | Ruční ventilátor (`BACK`, bit `0x02`)                                |
 | `rucni_cerpadlo`             | `switch` (dostupné při `rucni_ovladani = ON`)     | Ruční čerpadlo ÚT (`Režim`, bit `0x04`)                              |
 | `rucni_otacky_ventilatoru`   | `number` `10–100 %` (při `rucni_ventilator = ON`) | Otáčky ventilátoru v ručním režimu ověřené přímo z LCD               |
