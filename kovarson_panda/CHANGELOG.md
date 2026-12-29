@@ -1,3 +1,10 @@
+## 1.11.1
+
+- **Rychlé opakované stisky vypínače (`zap_vyp`):** Odstraněna 5s ochranná prodleva, která tiše zahazovala následný
+  stisk vypínače (např. při okamžitém opětovném zapnutí po nechtěném vypnutí kotle). Místo zahazování nyní doplněk
+  po uvolnění `zap_vyp` krátce počká `1 s` na ustálení stavu na LCD (`SINGLE_COOLDOWN`) a další příkaz z fronty vždy
+  provede; v ručním režimu zůstává `0,25 s` pro okamžité zastavení podavače.
+
 ## 1.11.0
 
 - **Virtuální čelní panel (Ingress Web UI):** Vestavěné webové rozhraní přes Home Assistant Ingress (`enable_web_ui: true`,

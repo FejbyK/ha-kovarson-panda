@@ -81,7 +81,7 @@ from card_installer import (
 from web_ui import DEFAULT_INGRESS_PORT, HA_INGRESS_ALLOWED_IPS, WebUIServer, WebUIState
 
 # === KONSTANTY ===
-ADDON_VERSION = "1.11.0"
+ADDON_VERSION = "1.11.1"
 OPTIONS_PATH = "/data/options.json"
 SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 MAX_API_RESPONSE_BYTES = 65536
