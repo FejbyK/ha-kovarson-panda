@@ -68,4 +68,5 @@ Neoficiální doplněk pro Home Assistant pro kotle **Kovarson Panda** připojen
 
 - **Správce:** Fejby ([@FejbyK](https://github.com/FejbyK))
 - **Pokrytí funkcí kotle:** [FEATURES.md](https://github.com/FejbyK/ha-kovarson-panda/blob/main/FEATURES.md)
-- **Licence:** [GNU GPL v3.0](https://github.com/FejbyK/ha-kovarson-panda/blob/main/LICENSE) — Copyright © 2026 Fejby (FejbyK)
+- **Licence:** [GNU GPL v3.0](https://github.com/FejbyK/ha-kovarson-panda/blob/main/LICENSE) — Copyright © 2026 Fejby
+  (FejbyK)

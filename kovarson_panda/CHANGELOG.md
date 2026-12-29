@@ -7,18 +7,22 @@
 
 ## 1.11.0
 
-- **Virtuální čelní panel (Ingress Web UI):** Vestavěné webové rozhraní přes Home Assistant Ingress (`enable_web_ui: true`,
+- **Virtuální čelní panel (Ingress Web UI):** Vestavěné webové rozhraní přes Home Assistant Ingress
+  (`enable_web_ui: true`,
   port `8099`, `panel_admin: true`) ve vzhledu fyzické jednotky Kovarson Panda — 4řádkový LCD displej s barvami podle
   režimu, červený 7segmentový teploměr `°C`, 8 stavových diod (modré pro podavač, ventilátor a 4 čerpadla; červené pro
   pokojový termostat a alarm), 6 klikacích tlačítek, diagnostika RS485 a automatické přizpůsobení světlému a tmavému
   motivu Home Assistantu.
 - **Automatická Lovelace karta (`kovarson-panda-card.js`, `card_installer.py`, `auto_install_card: true`):** Doplněk při
-  startu zkopíruje kartu do `/config/www/kovarson_panda/` (`map: homeassistant_config:rw`) a přes HA Supervisor WebSocket
+  startu zkopíruje kartu do `/config/www/kovarson_panda/` (`map: homeassistant_config:rw`) a přes HA Supervisor
+  WebSocket
   API (`ws://supervisor/core/websocket`) sám zaregistruje nebo aktualizuje Lovelace zdroj s cache-busting parametrem
   `?v=<verze>-<hash>`, včetně plynulé migrace staršího ručního zdroje `/local/kovarson-panda-card.js`. Karta automaticky
   vyhledá entity v 10 jazycích, funguje i v mobilní aplikaci a přes Nabu Casa a je dostupná i přes `GET /api/card.js`.
-- **Ruční ovládání kotle (`ManualControlController`, kap. 5.3, `allow_manual_control: false`):** Nová opt-in volba přidává
-  5 entit pro roztápění a servis podle reálného chování firmware `v2.22c` — `switch` **Ruční ovládání** (`rucni_ovladani`,
+- **Ruční ovládání kotle (`ManualControlController`, kap. 5.3, `allow_manual_control: false`):** Nová opt-in volba
+  přidává
+  5 entit pro roztápění a servis podle reálného chování firmware `v2.22c` — `switch` **Ruční ovládání**
+  (`rucni_ovladani`,
   `cmd/manual_mode`), `switch` **Ruční podavač** (`rucni_podavac`, `zap_vyp` / bit `0x01`), **Ruční ventilátor**
   (`rucni_ventilator`, `BACK` / bit `0x02`), **Ruční čerpadlo ÚT** (`rucni_cerpadlo`, `Režim` / bit `0x04`) a `number`
   **Ruční otáčky ventilátoru** (`rucni_otacky_ventilatoru`, `10–100 %`, dostupné jen při zapnutém ventilátoru v ručním
@@ -62,7 +66,8 @@
       než 91 000 reálných rámcích; při 50 po sobě jdoucích chybách vypíše varování) a akceptace CRC-ověřených
       alternativních rámců `frame[3]` při editaci a změně podsvícení displeje.
     - Spolehlivější RS485 vysílání: automatické přepnutí FTDI `latency_timer` na `1 ms`, odstranění latence v TX slotu,
-      ochrana proti zpožděným rámcům (`tx_stale_skips`), přesně 1× stisk + 2× uvolnění (`PRESS_COUNT = 1`), pojistka proti
+      ochrana proti zpožděným rámcům (`tx_stale_skips`), přesně 1× stisk + 2× uvolnění (`PRESS_COUNT = 1`), pojistka
+      proti
       nechtěnému vstupu do `edit_mode`, mazání zastaralého `stable_snapshot`, kratší směr hledání v menu, 60s odklad
       automatických maker po ruční aktivitě a omezení periodického logování `rs485_kvalita_attributes`.
     - Rozšířen parser displeje kotle o polštinu, angličtinu a němčinu (včetně formátů `Hodina / Minuta / Den`).
@@ -76,7 +81,8 @@
       `Referrer-Policy`, `Cache-Control: no-store`), sanitizace logů proti injekci, validace cest (`serial_port`,
       `mqtt_ca_cert`), přednačtení CA certifikátu, fail-closed snížení oprávnění a prioritní průchod stop příkazů při
       plné frontě.
-    - Přidány Home Assistant Blueprinty v `blueprints/automation/` (`alarm_notification.yaml`, `equithermal_curve.yaml`),
+    - Přidány Home Assistant Blueprinty v `blueprints/automation/` (`alarm_notification.yaml`,
+      `equithermal_curve.yaml`),
       nový `kovarson_panda/README.md`, aktualizovaná dokumentace a rozdělení kódu do modulů `protocol.py`, `alarms.py`,
       `boiler_logic.py`, `state_machine.py`, `i18n.py`, `web_ui.py`, `card_installer.py` a `panda_mqtt.py` pokrytých 116
       jednotkovými testy v `tests/`.

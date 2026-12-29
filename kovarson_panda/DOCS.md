@@ -118,6 +118,8 @@ Pro ovládání přes 6 tlačítek zapněte `allow_raw_buttons: true`. Voliteln�
   blokováno), zakazuje raw síťové sockety a povoluje jen sériová zařízení a potřebné systémové cesty. Hned po startu
   doplněk navíc smaže `SUPERVISOR_TOKEN` z prostředí a shodí oprávnění na neprivilegovaného uživatele `appuser`.
 - **Ochrana proti chybným příkazům a rušení:** Retainované zprávy v `<base_topic>/cmd/+` se ignorují, příkazy vyžadují
-  přesný payload (`PRESS`, `heat`/`off`), po stisku vypínače doplněk krátce počká (`1 s`, v ručním režimu jen `0,25 s`) na ustálení stavu na LCD, ale následné stisky nezahazuje a hodnoty z RS485 se publikují až po shodě dvou po sobě jdoucích rámců a kontrole fyzikálních mezí.
+  přesný payload (`PRESS`, `heat`/`off`), po stisku vypínače doplněk krátce počká (`1 s`, v ručním režimu jen `0,25 s`)
+  na ustálení stavu na LCD, ale následné stisky nezahazuje a hodnoty z RS485 se publikují až po shodě dvou po sobě
+  jdoucích rámců a kontrole fyzikálních mezí.
 - **Dostupnost (LWT):** Při pádu doplňku, odpojení převodníku nebo výpadku RS485 delším než 60 s přejde
   `<base_topic>/availability` na `offline`, takže v HA nezůstanou staré teploty tvářící se jako aktuální.
