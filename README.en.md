@@ -10,7 +10,11 @@ Assistant.
 
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/addons/)
 [![Version](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FFejbyK%2Fha-kovarson-panda%2Fmain%2Fkovarson_panda%2Fconfig.yaml&query=%24.version&prefix=v&label=Version&style=for-the-badge&labelColor=1F1F1F&color=DF0023)](kovarson_panda/config.yaml)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-DF0023?style=for-the-badge&labelColor=1F1F1F)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/Dockerfile)
+[![RS485 MQTT](https://img.shields.io/badge/RS485-MQTT-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/protocol.py)
+[![Ingress Lovelace](https://img.shields.io/badge/Ingress-Lovelace-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/kovarson-panda-card.js)
+[![Docker Multi-Arch](https://img.shields.io/badge/Docker-Multi--Arch-DF0023?style=for-the-badge&labelColor=1F1F1F)](kovarson_panda/config.yaml)
+[![License GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-DF0023?style=for-the-badge&labelColor=1F1F1F)](LICENSE)
 
 [Čeština](README.md) | **English**
 
