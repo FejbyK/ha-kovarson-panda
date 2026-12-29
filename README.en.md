@@ -10,6 +10,7 @@ Assistant.
 
 [![Home Assistant Add-on](https://img.shields.io/badge/Home%20Assistant-Add--on-DF0023?style=for-the-badge&labelColor=1F1F1F)](https://www.home-assistant.io/addons/)
 [![Version](https://img.shields.io/badge/dynamic/yaml?url=https%3A%2F%2Fraw.githubusercontent.com%2FFejbyK%2Fha-kovarson-panda%2Fmain%2Fkovarson_panda%2Fconfig.yaml&query=%24.version&prefix=v&label=Version&style=for-the-badge&labelColor=1F1F1F&color=DF0023)](kovarson_panda/config.yaml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-DF0023?style=for-the-badge&labelColor=1F1F1F)](LICENSE)
 
 [Čeština](README.md) | **English**
 
@@ -448,3 +449,4 @@ Unofficial Home Assistant add-on for **Kovarson Panda** boilers over **RS485**.
 
 - **Maintainer:** Fejby ([@FejbyK](https://github.com/FejbyK))
 - **Repository:** [github.com/FejbyK/ha-kovarson-panda](https://github.com/FejbyK/ha-kovarson-panda)
+- **License:** [GNU GPL v3.0](LICENSE) — Copyright © 2026 Fejby (FejbyK)
